@@ -426,10 +426,9 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
     /// each piece of translated code each thread has run, gigabytes in a large game with many
     /// threads. On by default since v2.1; can be turned off if a game stutters more or misbehaves.
     public var compactBlockRecords: Bool = true
-    /// Have the x64 emulator check, before running translated code, that the code it came from
-    /// has not been rewritten (`FEX_SMCCHECKS=full`). Off, it notices rewrites by write-protecting
-    /// the pages it translated, which a protector that decrypts or patches game code as it runs
-    /// can slip past. Slower; for games that crash or exit silently soon after starting.
+    /// Check all translated x64 code before running it (`FEX_SMCCHECKS=full`). Off leaves the
+    /// runtime's default in place: on 16K Macs, FEX patch 0020 checks only instructions with
+    /// bytes on writable executable pages. Older runtimes use write protection instead.
     public var checkRewrittenCode: Bool = false
     /// Have the x64 emulator translate one block of code at a time instead of joining blocks
     /// that follow each other (`FEX_MULTIBLOCK=0`). Slower; for games whose protection jumps into

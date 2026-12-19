@@ -49,14 +49,14 @@ directory. Details and authorship: [Licence and provenance](#licence-and-provena
 | `x64/stage2-dwproton` | 41 (`misc` 4, `em-backports` 17, `ace-core` 20) | same | same | Patcher, x64 |
 | `x64/moltenvk` | 7 + 1 SPIRV-Cross | MoltenVK v1.4.2 | `scripts/build-moltenvk.sh` | Patcher (x64 and ARM payloads) and FineWine |
 | `ARM` | 17 (`stage1-macos` 7, `stage2-dwproton/ace-core` 6, `misc` 4) + `winemac-shim/fwalpha.m` | Wine 11.21 | `scripts/build-wine-arm.sh apply` | Patcher, ARM; also the base of FineWine's runtime |
-| `runtime` | 154 | Wine 12.0-rc1, after `ARM` | `scripts/build-finewine-runtime.sh apply` | FineWine |
-| `fex` | 17 | FEX-2612 | `scripts/build-fex.sh` | FineWine |
+| `runtime` | 155 | Wine 12.0-rc1, after `ARM` | `scripts/build-finewine-runtime.sh apply` | FineWine |
+| `fex` | 21 | FEX-2612 | `scripts/build-fex.sh` | FineWine |
 | `dxmt` | 20 + meson cross file | DXMT (`DXMT_COMMIT`) | `scripts/build-dxmt.sh` | FineWine |
 | `dxvk` | 3 | DXVK 1.10.3 from CrossOver's source archive | `scripts/build-dxvk.sh` | FineWine |
 | `gldirect` | 1 | GLDirect (`GLDIRECT_COMMIT`) | `scripts/build-gldirect.sh` | FineWine |
 | `mtld3d` | 3 | mtld3d v0.18.0 | `scripts/build-mtld3d.sh build` | FineWine |
 | `moltenvk` | 10 + 1 SPIRV-Cross | MoltenVK v1.4.2, after `x64/moltenvk` | `MVK_FLAVOR=finewine scripts/build-moltenvk.sh` | FineWine |
-| `kosmickrisp` | 48 | Mesa 27.0.0-devel (`MESA_COMMIT`) | `scripts/build-kosmickrisp.sh` | FineWine |
+| `kosmickrisp` | 51 | Mesa 27.0.0-devel (`MESA_COMMIT`) | `scripts/build-kosmickrisp.sh` | FineWine |
 | `vkd3d-proton` | 14 | vkd3d-proton (`VKD3D_PROTON_COMMIT`) | `scripts/build-vkd3d-proton.sh` | FineWine |
 | `spike-32bit` | 2 diffs | Wine 11.21 and FEX of 2026-11-20 | nothing | record only |
 
@@ -518,6 +518,7 @@ Doc numbers below refer to [`docs/project-information/`](../docs/project-informa
 | `0155-arm64ec` | supply exit thunks for implicit C runtime calls in nine Wine modules (doc 61) | FineWine |
 | `0155-ntdll` | stop an ARM64EC exception search that repeats the same leaf frame | FineWine |
 | `0156` | start fixed low-address x64 MinGW executables with recognizable startup tables | FineWine |
+| `0157` | enforce mixed 4K page protections during concurrent accesses and notify FEX of data views | FineWine |
 
 Not in the folder: `0089` (never used), `0104` and `0125` (dropped, upstream in Wine 12).
 
@@ -1276,6 +1277,14 @@ input-method ones:
   Apple silicon. Wine adjusts the tables in its private mapping, not the file. This needs
   GNU ld's recognizable reference, TLS and constructor tables; it cannot recover arbitrary
   missing relocations. Checked by `tests/runtime/fixed-x64.c` with MinGW GCC.
+- `0157-ntdll-keep-mixed-pages-protected-and-report-section-maps.patch`: on Apple silicon,
+  emulating an access no longer opens the original 16K page to all threads. Wine checks each
+  4K piece, then uses a non-executable shared alias for permitted accesses, including atomics.
+  Protection changes and unmaps retire aliases. An unsupported access takes the normal fault
+  path rather than disabling the checks for the process. This covers images and private x64
+  code with committed no-access neighbours, including replacement code in Silver Palace.
+  ARM64EC and WoW64 also notify the emulator of data section maps. Ship with FEX 0020–0021.
+  Tests: `tests/runtime/precise-pages.c`, `tests/runtime/code-remap.c`.
 
 Dropped in the move to Wine 12.0-rc1 because upstream has them (doc 54): `0104` (msi: x64 custom
 actions in an x64/ARM64EC custom action server on ARM64; upstream a1e2ee08) and `0125` (win32u:
@@ -1314,6 +1323,10 @@ in both precision modes.
 | `0015` | Wine's processor count; FineWine's names for Wine's exports |
 | `0016` | the hidden hypervisor bit hides the hypervisor leaves too |
 | `0017` | take `CTR_EL0` from the registry, not the register (FEX-2612 on macOS) |
+| `0018` | stop decoding safely when a page becomes unreadable |
+| `0019` | report the first inaccessible byte of a split instruction |
+| `0020` | track remaps and validate individual instructions from writable executable pages |
+| `0021` | check private executable mappings on an interval miss |
 
 - `0001-arm64ec-read-the-teb-from-thread-specific-data-on-macos.patch` replaces FEX's ten reads
   of the TEB through x18 with the thread-specific data lookup the runtime uses.
@@ -1406,6 +1419,17 @@ in both precision modes.
   (`CP 5801`), as they already did for every other ID register. `scripts/build-fex.sh` checks
   the built DLLs for the instruction. Write-up:
   [`docs/project-information/53-fex-2612-update.md`](../docs/project-information/53-fex-2612-update.md).
+
+- `0018` and `0019`: a concurrent protection change ends the code read without taking another
+  lock. A split instruction faults on the missing part even if decoding stops early. Test:
+  `tests/runtime/straddle-fault.c`.
+- `0020` and `0021`: section maps use the committed protections, not a guess from a PE header.
+  Releasing or replacing a view retires the old code. A missed private mapping is checked one
+  page at a time against the memory manager. On 16K hosts the default checks instructions with
+  bytes on writable executable pages, including instructions starting on an RX neighbour,
+  without using write traps. The slower `FEX_SMCCHECKS=full` is not needed for that case.
+  `tests/runtime/code-remap.c` replaces a 145 MiB allocation at the same address and runs
+  code at the start, middle and last page. See also `code-rewrite.c` and `code-rewrite-silent.c`.
 
 ## `dxmt/` — Direct3D 10 and 11 on Metal
 
@@ -1738,6 +1762,9 @@ user's decision). See [37-kosmickrisp-and-vkd3d-proton.md](../docs/project-infor
 | `0046` | custom border emulation has a size budget | FineWine |
 | `0047` | null descriptors read stand-in textures instead of branching | FineWine |
 | `0048` | render pipelines Metal cannot build for ICBs are built without | FineWine |
+| `0049` | leave CPU headroom in the shared GPU heap and report a live budget | FineWine |
+| `0050` | checkpoint the Metal pipeline archive during sustained compilation | FineWine |
+| `0051` | present completed drawable blits in submission order | FineWine |
 
 - `0001-kk-transform-feedback.patch`: VK_EXT_transform_feedback, which vkd3d-proton will not
   create a device without ("Lacking support for transform feedback") and Direct3D stream
@@ -2162,6 +2189,18 @@ Each patch says how it was checked; all four are FineWine's own.
   Reproduced with `MTL4Compiler` alone. A render pipeline that fails with ICB support is built
   again without; its generated draws then take the direct path, and a warning is logged once
   per shader. Write-up: [`docs/project-information/50-re-engine.md`](../docs/project-information/50-re-engine.md).
+
+- `0049`: the Vulkan heap is at most half of physical RAM (8 GiB on a 16 GiB Mac) and no
+  larger than Metal's recommended working set. Its live budget accounts for usage and free
+  and inactive memory. This is an advertised budget, not a cap on total process memory.
+- `0050`: in addition to 0036's idle writes, pending builds trigger a checkpoint after 64
+  build calls or the flush interval. New builds wait while admitted builds drain and Metal
+  writes the chunk. A three-second drain timeout lets compilation resume. The trigger is not
+  a byte limit. Keep the prefix's pipeline archive enabled to reuse completed work on restart.
+- `0051`: the Metal queue requests presentation only after the drawable blit completes,
+  in submission order even when completion callbacks run out of order. Failed blits are
+  discarded. FIFO pacing and immediate presentation remain separate. Exercise both with
+  `tests/runtime/vulkan-upscale.c` and `MESA_VK_WSI_PRESENT_MODE=fifo` or `immediate`.
 
 ## `vkd3d-proton/` — Direct3D 12 on KosmicKrisp
 

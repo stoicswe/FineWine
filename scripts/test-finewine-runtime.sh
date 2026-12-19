@@ -261,6 +261,20 @@ else
   else
     fail "could not build tests/runtime/suspend-spin.c"; tail -n 3 "$WORK/suspend-spin-build.log"
   fi
+  # Reuse private and mapped code addresses, and enforce the permissions seen by the guest.
+  if "$MINGW" -O1 -o "$WORK/code-remap.exe" "$REPO/tests/runtime/code-remap.c" >"$WORK/code-remap-build.log" 2>&1; then
+    for smc in default full; do
+      if [ "$smc" = full ]; then
+        out="$(FEX_SMCCHECKS=full "$RT/bin/wine" "$WORK/code-remap.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+      else
+        out="$("$RT/bin/wine" "$WORK/code-remap.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+      fi
+      case "$out" in "code-remap: ok") pass "x64: same-address code remaps and protection faults ($smc SMC)" ;;
+        *) fail "x64 code remaps ($smc SMC): $out" ;; esac
+    done
+  else
+    fail "could not build tests/runtime/code-remap.c"; tail -n 3 "$WORK/code-remap-build.log"
+  fi
   # An instruction that begins in executable memory and runs into a page that is not must name
   # that page in its access violation, as Windows does: protectors decrypt the page it names.
   # FEX named the instruction's start when the decode stopped early, and Silver Palace faulted on
