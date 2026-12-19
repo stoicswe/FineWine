@@ -39,6 +39,7 @@
 "donate.title" = "Wine 후원";
 "donate.msg" = "FineWine은 자원봉사자와 기여자 커뮤니티가 만드는 Wine을 기반으로 합니다. 기부는 Wine 개발을 이어가는 데 도움이 됩니다. FineWine이 유용하다면 Wine 프로젝트에 기부를 고려해 주세요. 기부금은 FineWine이 아닌 Wine에 전달됩니다.\n\n다음 페이지가 기본 브라우저에서 열립니다:\n%@";
 "donate.open_btn" = "기부 페이지 열기";
+"menu.quit" = "FineWine 종료";
 "menu.quit_help" = "FineWine을 종료합니다. 실행 중인 프로그램이 있으면 먼저 확인 후 종료합니다.";
 "menu.shut_down" = "시스템 종료";
 "menu.upscaling_on_help" = "MetalFX 업스케일이 켜져 있습니다. 클릭하면 실행 중인 프로그램에서 끕니다.";

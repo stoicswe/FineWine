@@ -39,6 +39,7 @@
 "donate.title" = "Apoyar a Wine";
 "donate.msg" = "FineWine está hecho sobre Wine, creado por una comunidad de voluntarios y colaboradores. Las donaciones ayudan a que su desarrollo siga adelante. Si FineWine te resulta útil, considera donar al proyecto Wine. Tu donación va a Wine, no a FineWine.\n\nEsta página se abrirá en tu navegador predeterminado:\n%@";
 "donate.open_btn" = "Abrir página de donación";
+"menu.quit" = "Salir de FineWine";
 "menu.quit_help" = "Salir de FineWine. Si hay programas en ejecución, primero se te pregunta y luego se cierran.";
 "menu.shut_down" = "Apagar";
 "menu.upscaling_on_help" = "El escalado MetalFX está activado. Haz clic para desactivarlo en los programas en ejecución.";

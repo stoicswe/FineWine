@@ -39,6 +39,7 @@
 "donate.title" = "支持 Wine";
 "donate.msg" = "FineWine 以 Wine 為基礎打造，Wine 由志工與貢獻者社群開發，捐款協助其持續發展。如果 FineWine 對你有幫助，請考慮捐款給 Wine 專案。你的捐款將交給 Wine，而非 FineWine。\n\n將在你的預設瀏覽器中開啟以下網頁：\n%@";
 "donate.open_btn" = "開啟捐款頁面";
+"menu.quit" = "結束 FineWine";
 "menu.quit_help" = "結束 FineWine。若仍有程式在執行，會先詢問確認並將其關閉。";
 "menu.shut_down" = "關閉";
 "menu.upscaling_on_help" = "MetalFX 放大已開啟。按一下可在執行中的程式裡關閉。";

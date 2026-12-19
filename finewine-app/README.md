@@ -43,7 +43,8 @@ and the licences of what it ships.
 ### The window
 
 - **Menu bar item.** Lists every prefix and its programs (as a list or a grid); one click starts
-  a program. FineWine has no Dock icon unless its manager window is open.
+  a program. FineWine appears in the Dock while a manager, settings, update or tool window is
+  open. Closing the last window leaves FineWine running in the menu bar.
 - **Manager window.** The sidebar has **Home** at the top, then the prefixes, shown as a
   **List** or a **Grid**. Each prefix row shows its name, its number of programs and size, and
   whether it is running. **Filters** at the bottom narrows the list (Steam, Other, tags, runtime,
@@ -124,7 +125,8 @@ See [57-main-window-redesign.md](../docs/project-information/57-main-window-rede
 - **Status window.** While a prefix is set up or changed and while a program starts, a small
   window says what FineWine is doing and for how long. It takes no focus and can be turned off
   (Settings > General > Status).
-- **Quitting.** If programs are running when FineWine is asked to quit, it lists them and asks.
+- **Quitting.** Right-click the menu bar icon and choose **Quit FineWine**, or press ⌘Q in a
+  FineWine window. If programs are running, FineWine lists them and asks for confirmation.
   On a yes every program is asked to close; whatever has not closed after 5 seconds is ended.
 - **Languages.** English, Arabic, Japanese, Korean, Simplified Chinese and Traditional Chinese,
   following the system language or chosen in Settings.

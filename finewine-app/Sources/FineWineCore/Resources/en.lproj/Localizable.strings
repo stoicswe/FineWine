@@ -39,6 +39,7 @@
 "donate.title" = "Support Wine";
 "donate.msg" = "FineWine is built on Wine, made by a community of volunteers and contributors. Donations help keep its development going. If FineWine is useful to you, please consider giving to the Wine project. Your donation goes to Wine, not to FineWine.\n\nThis page will open in your default browser:\n%@";
 "donate.open_btn" = "Open Donation Page";
+"menu.quit" = "Quit FineWine";
 "menu.quit_help" = "Quit FineWine. If programs are running, you are asked first, and they are closed.";
 "menu.shut_down" = "Shut Down";
 "menu.upscaling_on_help" = "MetalFX upscaling is on. Click to switch it off in the running programs.";
