@@ -49,7 +49,7 @@ directory. Details and authorship: [Licence and provenance](#licence-and-provena
 | `x64/stage2-dwproton` | 41 (`misc` 4, `em-backports` 17, `ace-core` 20) | same | same | Patcher, x64 |
 | `x64/moltenvk` | 7 + 1 SPIRV-Cross | MoltenVK v1.4.2 | `scripts/build-moltenvk.sh` | Patcher (x64 and ARM payloads) and FineWine |
 | `ARM` | 17 (`stage1-macos` 7, `stage2-dwproton/ace-core` 6, `misc` 4) + `winemac-shim/fwalpha.m` | Wine 11.21 | `scripts/build-wine-arm.sh apply` | Patcher, ARM; also the base of FineWine's runtime |
-| `runtime` | 158 | Wine 12.0-rc1, after `ARM` | `scripts/build-finewine-runtime.sh apply` | FineWine |
+| `runtime` | 159 | Wine 12.0-rc1, after `ARM` | `scripts/build-finewine-runtime.sh apply` | FineWine |
 | `fex` | 23 | FEX-2612 | `scripts/build-fex.sh` | FineWine |
 | `dxmt` | 20 + meson cross file | DXMT (`DXMT_COMMIT`) | `scripts/build-dxmt.sh` | FineWine |
 | `dxvk` | 3 | DXVK 1.10.3 from CrossOver's source archive | `scripts/build-dxvk.sh` | FineWine |
@@ -522,6 +522,7 @@ Doc numbers below refer to [`docs/project-information/`](../docs/project-informa
 | `0158` | check x64 instructions without repeatedly faulting on a protected neighbour | FineWine |
 | `0159` | skip empty MSync wakes, block instead of spinning on multi-object registration and let WaitAll take abandoned mutexes (restart the prefix before switching builds) | FineWine |
 | `0160` | reduce mixed-page cache collisions and check individual x64 data reads | FineWine |
+| `0161` | shorten single-object and address waits, spread independent locks across cache lines and avoid duplicate multi-wait notifications | FineWine |
 
 Not in the folder: `0089` (never used), `0104` and `0125` (dropped, upstream in Wine 12).
 
@@ -1295,6 +1296,14 @@ input-method ones:
 - `0160-ntdll-cache-mixed-page-reads.patch`: pages 4 MiB apart no longer keep evicting one
   another. FEX 0023 can also ask Wine to read a scalar from a cached page. Wine checks the
   current permissions on every read. Split and denied reads still take the normal fault path.
+- `0161-ntdll-streamline-sync-waits.patch`: `FINEWINE_SYNC_STATS=1` writes cumulative per-thread
+  `msync-stats:` lines to stderr every 1,048,576 counted events and on normal exit. Compare
+  successive lines for the same PID and thread. `user_us` and `system_us` include all work on
+  that thread, not just waits. `ready`, `poll_miss` and `retry` cover non-alertable single waits.
+  `direct_wait` and `multi_wait` count kernel wait calls, not time asleep; `alert_wait` counts
+  thread alert waits. `register` and `notify` count multi-wait registration and signal attempts.
+  Leave diagnostics off for timings. Run `tests/runtime/bench.c` as a Windows program with
+  `sync-detail` to compare wall time per operation and process CPU time (rounded to OS ticks).
 
 Dropped in the move to Wine 12.0-rc1 because upstream has them (doc 54): `0104` (msi: x64 custom
 actions in an x64/ARM64EC custom action server on ARM64; upstream a1e2ee08) and `0125` (win32u:
