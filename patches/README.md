@@ -56,8 +56,8 @@ directory. Details and authorship: [Licence and provenance](#licence-and-provena
 | `gldirect` | 1 | GLDirect (`GLDIRECT_COMMIT`) | `scripts/build-gldirect.sh` | FineWine |
 | `mtld3d` | 3 | mtld3d v0.18.0 | `scripts/build-mtld3d.sh build` | FineWine |
 | `moltenvk` | 10 + 1 SPIRV-Cross | MoltenVK v1.4.2, after `x64/moltenvk` | `MVK_FLAVOR=finewine scripts/build-moltenvk.sh` | FineWine |
-| `kosmickrisp` | 51 | Mesa 27.0.0-devel (`MESA_COMMIT`) | `scripts/build-kosmickrisp.sh` | FineWine |
-| `vkd3d-proton` | 14 | vkd3d-proton (`VKD3D_PROTON_COMMIT`) | `scripts/build-vkd3d-proton.sh` | FineWine |
+| `kosmickrisp` | 53 | Mesa 27.0.0-devel (`MESA_COMMIT`) | `scripts/build-kosmickrisp.sh` | FineWine |
+| `vkd3d-proton` | 16 | vkd3d-proton (`VKD3D_PROTON_COMMIT`) | `scripts/build-vkd3d-proton.sh` | FineWine |
 | `spike-32bit` | 2 diffs | Wine 11.21 and FEX of 2026-11-20 | nothing | record only |
 
 Names in capitals are the keys in `finewine-sources.lock`, which holds the exact commits.
@@ -80,7 +80,7 @@ other projects named above. As derivative works, the Wine patches (`x64/stage1-m
 | `gldirect` | MIT (Siliconium's patch) | Siliconium |
 | `mtld3d` | Zlib, like mtld3d | FineWine's own |
 | `kosmickrisp` | MIT, like Mesa | 0001-0003, 0006-0016, 0022-0023 from Mach9 (github.com/athei/mesa); the rest FineWine's own |
-| `vkd3d-proton` | LGPL-2.1-or-later, like vkd3d-proton | 0001-0008 from Mach9 (github.com/athei/vkd3d-proton, Alexander Theißen); 0009-0014 FineWine's own |
+| `vkd3d-proton` | LGPL-2.1-or-later, like vkd3d-proton | 0001-0008 from Mach9 (github.com/athei/vkd3d-proton, Alexander Theißen); 0009-0016 FineWine's own |
 
 This directory does not contain Wine or any other upstream project itself — only diffs to be
 applied to source trees you fetch separately (the build scripts do that).
@@ -1786,6 +1786,8 @@ user's decision). See [37-kosmickrisp-and-vkd3d-proton.md](../docs/project-infor
 | `0049` | leave CPU headroom in the shared GPU heap and report a live budget | FineWine |
 | `0050` | checkpoint the Metal pipeline archive during sustained compilation | FineWine |
 | `0051` | present completed drawable blits in submission order | FineWine |
+| `0052` | retain Metal archives by size, not file count, and back off after a busy checkpoint | FineWine |
+| `0053` | support unlimited Mesa shader caches | FineWine |
 
 - `0001-kk-transform-feedback.patch`: VK_EXT_transform_feedback, which vkd3d-proton will not
   create a device without ("Lacking support for transform feedback") and Direct3D stream
@@ -2123,9 +2125,8 @@ Each patch says how it was checked; all four are FineWine's own.
   a serializer writes during builds: Metal Gear Solid Delta, reproduced with Metal alone): after
   5 s without builds and at most once a minute (`FW_KK_PIPELINE_ARCHIVE_IDLE_S`, `_FLUSH_S`), at
   compiler release and at exit (waiting up to 3 s); builds, MetalFX scalers included, wait for a
-  running write. Oldest chunks
-  are dropped beyond 128 files / 2 GB (`FW_KK_PIPELINE_ARCHIVE_MAX_FILES`, `_MAX_MB`), unloadable
-  ones (another macOS or GPU) are deleted. `FW_KK_MAX_CONCURRENT_COMPILATION=1` sets
+  running write. 0050 and 0052 update when chunks are written and retained. Unloadable
+  chunks (another macOS or GPU) are deleted. `FW_KK_MAX_CONCURRENT_COMPILATION=1` sets
   `shouldMaximizeConcurrentCompilation` (no change on an 8-core M3).
 
 - `0037-kk-shaders-keep-their-msl-compressed-once-their-pipelines-are-made.patch`: FineWine's
@@ -2222,6 +2223,14 @@ Each patch says how it was checked; all four are FineWine's own.
   in submission order even when completion callbacks run out of order. Failed blits are
   discarded. FIFO pacing and immediate presentation remain separate. Exercise both with
   `tests/runtime/vulkan-upscale.c` and `MESA_VK_WSI_PRESENT_MODE=fifo` or `immediate`.
+- `0052`: `FW_KK_PIPELINE_ARCHIVE_MAX_MB` sets a per-directory budget in MiB (32768 by
+  default, 0 for unlimited). The oldest completed chunks go first, both at startup and
+  after publishing. `FW_KK_PIPELINE_ARCHIVE_MAX_FILES` no longer applies. After a drain
+  timeout the next forced attempt waits 30 seconds, but a naturally idle checkpoint can
+  run sooner. See `tests/kosmickrisp/pipeline-archive.m`.
+- `0053`: `MESA_SHADER_CACHE_MAX_SIZE=unlimited` disables size eviction. Numeric zero
+  retains Mesa's 1 GiB fallback. The app offers unlimited only with both 0052 and 0053
+  (`shaderCacheLimits` in the `vulkan-kosmickrisp` entry of `runtime.json`).
 
 ## `vkd3d-proton/` — Direct3D 12 on KosmicKrisp
 
@@ -2232,7 +2241,7 @@ KosmicKrisp: `d3d12.dll` and `d3d12core.dll` in the runtime's `lib/vkd3d-proton`
 that folder comes first on `WINEDLLPATH`. Wine's DXGI presents its swap chains (runtime patch
 0096). Patches 0001 to 0008 are the eight commits of Mach9's vkd3d-proton
 (github.com/athei/vkd3d-proton, branch `macos-patched`, by Alexander Theißen; LGPL 2.1 or
-later, as vkd3d-proton), applied with no change to the code; 0009 to 0014 are FineWine's.
+later, as vkd3d-proton), applied with no change to the code; 0009 to 0016 are FineWine's.
 
 | Patch | What it does | Origin |
 |---|---|---|
@@ -2250,6 +2259,8 @@ later, as vkd3d-proton), applied with no change to the code; 0009 to 0014 are Fi
 | `0012` | the instance enables swapchain colorspace (HDR) | FineWine |
 | `0013` | RE Engine keeps transient buffer aliasing off without tiled resources | FineWine |
 | `0014` | without tiled resources every reserved resource is a committed one | FineWine |
+| `0015` | align heaps on Metal drivers to 64 KiB | FineWine |
+| `0016` | preserve Unicode cache paths and executable names | FineWine |
 
 - `0001-vkd3d-null-descriptors-are-written-with-a-type-each-mutable-set-can-hold.patch`: a
   null descriptor was written with the type asked for into every bindless set, also into sets
@@ -2322,6 +2333,9 @@ later, as vkd3d-proton), applied with no change to the code; 0009 to 0014 are Fi
   reserved resource is now a committed, fully resident one (warned once); `CopyTileMappings` is
   ignored on them as `UpdateTileMappings` already was, and the non-sparse tiling description
   handles 3D textures. Checked with a test program; no game with reserved resources was tried.
+- `0016`: use Windows Unicode paths for `VKD3D_SHADER_CACHE_PATH` and the program's name
+  when creating, reading and merging disk caches. A prefix with Chinese characters in its
+  name could otherwise have an empty cache directory. See `tests/runtime/vkd3d-shader-cache.sh`.
 
 ## `spike-32bit/` — not applied
 

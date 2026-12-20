@@ -444,6 +444,8 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
     /// there instead of having Metal compile it again. Beside Metal's own cache, which is shared
     /// and limited. Only programs on KosmicKrisp use it. Cleared with the prefix's shader caches.
     public var metalPipelineArchive: Bool = true
+    public var pipelineArchiveLimit = ShaderCacheLimit(gib: 32)
+    public var mesaShaderLimit = ShaderCacheLimit(gib: 16)
     /// Fit shader compilation to this Mac: Metal may use as many compiler threads as it can
     /// (`FW_KK_MAX_CONCURRENT_COMPILATION`, KosmicKrisp), and Unreal Engine games compile their
     /// pipelines ahead of time with one thread per performance core
@@ -703,6 +705,8 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         translateSingleBlocks = try c.decodeIfPresent(Bool.self, forKey: .translateSingleBlocks) ?? d.translateSingleBlocks
         aceKernelCallbacks = try c.decodeIfPresent(Bool.self, forKey: .aceKernelCallbacks) ?? d.aceKernelCallbacks
         metalPipelineArchive = try c.decodeIfPresent(Bool.self, forKey: .metalPipelineArchive) ?? d.metalPipelineArchive
+        pipelineArchiveLimit = try c.decodeIfPresent(ShaderCacheLimit.self, forKey: .pipelineArchiveLimit) ?? d.pipelineArchiveLimit
+        mesaShaderLimit = try c.decodeIfPresent(ShaderCacheLimit.self, forKey: .mesaShaderLimit) ?? d.mesaShaderLimit
         tuneShaderCompilation = try c.decodeIfPresent(Bool.self, forKey: .tuneShaderCompilation) ?? d.tuneShaderCompilation
         skipUnrealShaderSetup = try c.decodeIfPresent(Bool.self, forKey: .skipUnrealShaderSetup) ?? d.skipUnrealShaderSetup
         debugChannels = try c.decodeIfPresent(String.self, forKey: .debugChannels) ?? d.debugChannels
@@ -811,6 +815,9 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         }
         if let desktop = virtualDesktop, desktop.width < 640 || desktop.height < 480 {
             problems.append(tr("validation.desktop_min"))
+        }
+        if pipelineArchiveLimit.gib == nil || mesaShaderLimit.gib == nil {
+            problems.append(tr("validation.shader_cache_limit", String(ShaderCacheLimit.maximumGiB)))
         }
         for variable in environment where !EnvironmentVariable.isValidName(variable.name) {
             problems.append(tr("validation.env_invalid", variable.name))

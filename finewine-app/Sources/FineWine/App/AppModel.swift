@@ -316,7 +316,15 @@ final class AppModel: ObservableObject {
 
     /// Removes the prefix's shader caches; Metal's shared ones too when asked.
     func clearShaderCaches(for prefix: Prefix, includingShared: Bool) async {
-        let caches = service.shaderCaches
+        guard !isRunning(prefix), !includingShared || !hasRunningPrograms else { return }
+        // A launcher might have started a game since the last process poll or confirmation.
+        let targets = includingShared ? prefixes : [prefix]
+        let service = UncheckedBox(service)
+        let active = await Task.detached(priority: .utility) {
+            targets.contains { !service.value.runningProgramNames(in: $0).isEmpty }
+        }.value
+        guard !active, !isRunning(prefix), !includingShared || !hasRunningPrograms else { return }
+        let caches = service.value.shaderCaches
         _ = await Task.detached(priority: .utility) { caches.clear(for: prefix, includingShared: includingShared) }.value
     }
 

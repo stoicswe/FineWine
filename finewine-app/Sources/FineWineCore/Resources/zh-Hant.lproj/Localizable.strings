@@ -862,6 +862,14 @@
 "config.skip_unreal_setup_title" = "略過 Unreal Engine 著色器準備";
 "config.skip_unreal_setup_desc" = "Unreal Engine 遊戲啟動時不再先編譯全部著色器（「Setup in progress」）。啟動更快，但每個著色器在首次需要時才建立，遊戲過程中會出現卡頓。";
 "shadercache.card" = "已編譯的著色器";
+"shadercache.archive_limit" = "Metal 管線封存上限";
+"shadercache.mesa_limit" = "Mesa 著色器快取上限";
+"shadercache.presets" = "選擇預設容量";
+"shadercache.unlimited" = "無限制";
+"shadercache.limits" = "輸入整數或選擇預設值。兩項上限分開計算，重新啟動程式後生效。選擇「無限制」可能用盡磁碟空間。";
+"shadercache.legacy" = "此執行環境僅支援輸入容量，Metal 封存可能仍有檔案數量限制。";
+"shadercache.shared_running" = "請先結束所有容器中的程式，再清除共用快取。";
+"validation.shader_cache_limit" = "請為每個著色器快取輸入 1 到 %@ 之間的整數（GiB）。";
 "shadercache.footnote" = "刪除快取只會花費時間：遊戲下次需要時會重新編譯著色器。";
 "shadercache.none" = "此前綴尚未保存已編譯的著色器。";
 "shadercache.shared_header" = "與其他前綴共用";
@@ -1416,7 +1424,7 @@
 "env_known.FINEWINE_MAC_DROPDOWNS" = "0 以 Windows 方式顯示下拉式清單，而不是 Mac 選單。";
 "env_known.FINEWINE_AUDIO_FOLLOW_OUTPUT" = "0 在 Mac 輸出裝置變更時，聲音仍留在原本的裝置上。";
 "env_known.FINEWINE_GAME_PRESENCE" = "0 不讓 Discord 顯示正在玩的遊戲。";
-"env_known.MESA_SHADER_CACHE_MAX_SIZE" = "每個前綴的 KosmicKrisp 著色器快取大小上限（預設 8G）。若大型遊戲每次啟動仍在編譯著色器，請調高。";
+"env_known.MESA_SHADER_CACHE_MAX_SIZE" = "每個前綴的 KosmicKrisp 著色器快取大小上限（預設 16G）。若大型遊戲每次啟動仍在編譯著色器，請調高。";
 "env_known.FINEWINE_PRECISE_PAGES" = "0 不再在 Mac 的 16 KB 頁面上強制執行程式映像中 Windows 4 KB 的禁止存取區塊（《Silver Palace》等遊戲的保護需要它）。";
 
 /* Settings > About (AboutSettings.swift) */
