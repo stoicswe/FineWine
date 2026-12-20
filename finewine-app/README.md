@@ -144,7 +144,15 @@ does. Changes are kept in the editor until **Apply**.
 | Appearance | "Match macOS" (controls drawn by AppKit), Mac-style app icons, the Mac's open and save panels, Mac alerts, menus and menu bar, Dock progress and notifications, colour and font panels, progress panels, the system font, live Mac controls (experimental) |
 | Folders | Keeping Documents and other folders inside the prefix |
 | Keyboard and Controllers | Option-as-Alt (left and right), raw mouse movement, DualSense settings |
-| Advanced | DLL overrides, environment variables, Wine debug channels, debug logging, Streamline logging |
+| Advanced | DLL overrides, environment variables, Run |
+| Diagnostics | Wine debug channels, debug logging, Streamline logging, hang snapshots |
+
+**Run…** uses the settings already applied to the selected prefix. In Wine prefixes it works
+like Windows Run (Win+R): open a program, folder, document or URL. For example, enter
+`notepad "C:\My Files\notes.txt"` or browse for `pwsh.exe` and add `-NoProfile`.
+Console programs get an interactive window. To use CMD syntax, enter `cmd /c` followed by
+the command. The optional log records Wine diagnostics, not a transcript of the window.
+**Save to Programs…** keeps the target, arguments and variables without starting it.
 
 A setting the prefix's runtime cannot carry out is greyed out (see [Runtimes](#runtimes)).
 

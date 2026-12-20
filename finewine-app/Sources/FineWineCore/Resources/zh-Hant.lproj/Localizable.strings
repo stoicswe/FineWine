@@ -343,6 +343,16 @@
 "config.add_override" = "加入覆寫";
 "config.env_card" = "環境變數";
 "config.env_footnote" = "對該容器內的所有程式統一設定。";
+"command.title" = "執行";
+"command.detail" = "使用容器已套用的設定開啟程式、資料夾、文件或網址。";
+"command.line" = "開啟";
+"command.browse" = "瀏覽…";
+"command.log" = "儲存這次執行的 Wine 記錄檔";
+"command.channels" = "額外的 Wine 記錄通道";
+"command.file" = "記錄檔";
+"command.save" = "儲存到程式面板…";
+"command.invalid" = "請輸入有效的 Windows 命令。路徑含空格時，請用成對的英文雙引號括起來。";
+"command.reserved" = "FineWine 會依所選容器設定 %@，無法為單一程式更改。";
 "config.debug_card" = "除錯輸出";
 "config.debug_footnote" = "Wine 除錯通道 (WINEDEBUG)。「-all」完全靜音且速度最快；「err+all」記錄錯誤資訊。";
 "config.streamline_log_title" = "記錄 DLSS 層（NVIDIA Streamline）日誌";

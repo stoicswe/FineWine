@@ -343,6 +343,16 @@
 "config.add_override" = "재정의 추가";
 "config.env_card" = "프리픽스 환경 변수";
 "config.env_footnote" = "이 프리픽스의 모든 프로그램에 공통으로 설정됩니다.";
+"command.title" = "실행";
+"command.detail" = "프리픽스에 적용된 설정으로 프로그램, 폴더, 문서 또는 URL을 엽니다.";
+"command.line" = "열기";
+"command.browse" = "찾아보기…";
+"command.log" = "이번 실행의 Wine 로그 저장";
+"command.channels" = "추가 Wine 로그 채널";
+"command.file" = "로그 파일";
+"command.save" = "프로그램 목록에 저장…";
+"command.invalid" = "올바른 Windows 명령을 입력하세요. 공백이 있는 경로는 큰따옴표로 묶으세요.";
+"command.reserved" = "FineWine이 선택한 프리픽스에 맞게 %@ 변수를 설정합니다. 프로그램별로 변경할 수 없습니다.";
 "config.debug_card" = "디버그 출력";
 "config.debug_footnote" = "Wine 디버그 채널(WINEDEBUG). “-all”은 출력을 끄고 가장 빠르며, “err+all”은 오류만 기록합니다.";
 "config.streamline_log_title" = "DLSS 레이어(NVIDIA Streamline) 로그 기록";

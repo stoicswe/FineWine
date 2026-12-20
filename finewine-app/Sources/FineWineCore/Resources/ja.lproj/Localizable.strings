@@ -343,6 +343,16 @@
 "config.add_override" = "オーバーライドを追加";
 "config.env_card" = "環境変数";
 "config.env_footnote" = "このプレフィックス内の全プログラムに設定されます。";
+"command.title" = "ファイル名を指定して実行";
+"command.detail" = "プレフィックスに適用済みの設定でプログラム、フォルダ、文書、URL を開きます。";
+"command.line" = "名前";
+"command.browse" = "参照…";
+"command.log" = "今回の実行の Wine ログを保存";
+"command.channels" = "追加の Wine ログチャンネル";
+"command.file" = "ログファイル";
+"command.save" = "アプリ一覧に保存…";
+"command.invalid" = "有効な Windows コマンドを入力してください。空白を含むパスは半角の二重引用符で囲んでください。";
+"command.reserved" = "FineWine は選択したプレフィックスに合わせて %@ を設定します。アプリごとには変更できません。";
 "config.debug_card" = "デバッグ";
 "config.debug_footnote" = "Wine デバッグチャンネル (WINEDEBUG)。「-all」は完全非表示で最速、「err+all」はエラーを記録します。";
 "config.streamline_log_title" = "DLSS レイヤー（NVIDIA Streamline）のログを記録";

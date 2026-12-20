@@ -356,6 +356,16 @@
 "config.add_override" = "Add Override";
 "config.env_card" = "Environment variables";
 "config.env_footnote" = "Set for every program in this prefix.";
+"command.title" = "Run";
+"command.detail" = "Open a program, folder, document or URL with the prefix’s applied settings.";
+"command.line" = "Open";
+"command.browse" = "Browse…";
+"command.log" = "Save a Wine log for this run";
+"command.channels" = "Extra Wine log channels";
+"command.file" = "Log file";
+"command.save" = "Save to Programs…";
+"command.invalid" = "Enter a valid Windows command. Enclose paths containing spaces in double quotes.";
+"command.reserved" = "FineWine sets %@ for the selected prefix. It can’t be changed for one program.";
 "config.debug_card" = "Debugging";
 "config.debug_footnote" = "Wine debug channels (WINEDEBUG). “-all” is silent and fastest; “err+all” logs errors. Output goes to the prefix's logs.";
 "config.streamline_log_title" = "Log the DLSS layer (NVIDIA Streamline)";

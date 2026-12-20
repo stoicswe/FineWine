@@ -359,12 +359,14 @@ public struct EnvironmentVariable: Codable, Equatable, Identifiable, Sendable {
         return prefixOnlyNames.contains(upper) || prefixOnlyPrefixes.contains { upper.hasPrefix($0) }
     }
 
-    /// Why the variables of one program cannot be kept as they are: a name that is only set
-    /// for the whole prefix. Empty when nothing is wrong.
+    /// Why the variables of one program cannot be kept as they are.
     public static func perProgramProblems(_ variables: [EnvironmentVariable]) -> [String] {
         var seen = Set<String>()
         return variables.compactMap { variable in
-            guard isPrefixOnly(variable.name), seen.insert(variable.name).inserted else { return nil }
+            guard seen.insert(variable.name).inserted else { return nil }
+            guard isValidName(variable.name) else { return tr("validation.env_invalid", variable.name) }
+            if RuntimeManifest.reservedVariables.contains(variable.name) { return tr("command.reserved", variable.name) }
+            guard isPrefixOnly(variable.name) else { return nil }
             let reason = prefixOnlyNames.contains(variable.name.uppercased())
                 ? "validation.env_prefix_only_vulkan" : "validation.env_prefix_only"
             return tr(reason, variable.name)

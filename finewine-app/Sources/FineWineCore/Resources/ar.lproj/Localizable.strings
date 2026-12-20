@@ -342,6 +342,16 @@
 "config.add_override" = "إضافة تجاوز";
 "config.env_card" = "متغيرات البيئة";
 "config.env_footnote" = "محددة لكل برنامج في هذه الحاوية.";
+"command.title" = "تشغيل";
+"command.detail" = "افتح برنامجًا أو مجلدًا أو مستندًا أو عنوان URL بإعدادات الحاوية المطبّقة.";
+"command.line" = "فتح";
+"command.browse" = "تصفح…";
+"command.log" = "حفظ سجل Wine لهذا التشغيل";
+"command.channels" = "قنوات سجل Wine الإضافية";
+"command.file" = "ملف السجل";
+"command.save" = "حفظ في قائمة البرامج…";
+"command.invalid" = "أدخل أمر Windows صالحًا. ضع المسارات التي تحتوي على مسافات بين علامتي اقتباس مزدوجتين.";
+"command.reserved" = "يضبط FineWine المتغير %@ للحاوية المحددة. لا يمكن تغييره لبرنامج واحد.";
 "config.debug_card" = "تصحيح الأخطاء";
 "config.debug_footnote" = "قنوات تصحيح أخطاء Wine (WINEDEBUG). “-all” صامت وأسرع؛ “err+all” يسجل الأخطاء. تنتقل المخرجات إلى سجلات الحاوية.";
 "config.streamline_log_title" = "تسجيل طبقة DLSS (NVIDIA Streamline)";

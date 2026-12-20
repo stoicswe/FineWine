@@ -750,14 +750,17 @@ public struct LaunchPlanner {
     /// it starts into that folder: its large allocations with their likely callers, and running
     /// totals with the memory footprint (see `memoryTraceVariable`).
     public func plan(for program: Program, memoryTraceFolder: URL? = nil) throws -> LaunchPlan {
-        var arguments = [program.windowsPath]
-        // What the game needs on its command line (GameFixes.launchArguments), before the
-        // program's own arguments.
-        if prefix.metadata.settings.gameFixes {
-            arguments += GameFixes.launchArguments(forWindowsPath: program.windowsPath)
-                .filter { !program.arguments.contains($0) }
+        var arguments: [String]
+        if program.isCommand {
+            arguments = program.wineCommand
+        } else {
+            arguments = [program.windowsPath]
+            if prefix.metadata.settings.gameFixes {
+                arguments += GameFixes.launchArguments(forWindowsPath: program.windowsPath)
+                    .filter { !program.arguments.contains($0) }
+            }
+            arguments += program.arguments
         }
-        arguments += program.arguments
 
         let windowsDirectory = program.workingDirectory.isEmpty
             ? WindowsPath.directory(program.windowsPath) : program.workingDirectory
@@ -778,17 +781,17 @@ public struct LaunchPlanner {
         } else if program.openGLThroughDirect3D9 {
             notes.append("FineWine: OpenGL through Direct3D 9 is on, but not offered for this program with this runtime; Wine's OpenGL is used")
         }
-        if let standIn = paradoxDowserStandIn(for: program) {
+        if !program.isCommand, let standIn = paradoxDowserStandIn(for: program) {
             arguments.insert(WindowsPath.windowsPath(for: standIn, inPrefix: prefix.directory), at: 0)
             notes.append(ParadoxDowser.note)
         }
-        if let steamID = steamAppID(for: program) {
+        if !program.isCommand, let steamID = steamAppID(for: program) {
             arguments.insert(SteamStandIn.windowsPath, at: 0)
             for name in ["SteamGameId", "SteamAppId"] where env[name] == nil { env[name] = steamID }
         }
         // What the game is known to need (Proton's table). The prefix's and the program's own
         // variables keep the last word; a DLL the user has an override for is left alone.
-        let fixes = gameFixes(for: program)
+        let fixes = program.isCommand ? GameFixes() : gameFixes(for: program)
         for (name, value) in fixes.environment where env[name] == nil { env[name] = value }
         // The dialog answerer clicks the game's Windows message boxes. Shown as Mac alerts
         // (runtime 0103, the macMessageBoxes setting) there is no Windows box for it to find,
@@ -819,7 +822,10 @@ public struct LaunchPlanner {
             }
         }
         // The program's own variables keep the last word, as everywhere else.
-        for (name, value) in gameModeEnvironment(for: program) where env[name] == nil { env[name] = value }
+        if !program.isCommand || prefix.program(id: program.id) != nil {
+            for (name, value) in gameModeEnvironment(for: program) where env[name] == nil { env[name] = value }
+        }
+        if program.isCommand { env["WINEPREFIX"] = prefix.directory.path }
         for (name, value) in dpiAwareEnvironment(for: program) where env[name] == nil { env[name] = value }
         // How much the shader-compile overlay shows: the app-wide choice (Metal HUD window).
         for (name, value) in ShaderOverlay.environment where env[name] == nil { env[name] = value }

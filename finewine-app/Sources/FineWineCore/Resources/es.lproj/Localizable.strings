@@ -356,6 +356,16 @@
 "config.add_override" = "Agregar reemplazo";
 "config.env_card" = "Variables de entorno";
 "config.env_footnote" = "Se aplican a todos los programas de este prefijo.";
+"command.title" = "Ejecutar";
+"command.detail" = "Abre un programa, carpeta, documento o URL con los ajustes aplicados al prefijo.";
+"command.line" = "Abrir";
+"command.browse" = "Explorar…";
+"command.log" = "Guardar el registro de Wine de esta ejecución";
+"command.channels" = "Canales adicionales de Wine";
+"command.file" = "Archivo de registro";
+"command.save" = "Guardar en Programas…";
+"command.invalid" = "Introduce un comando de Windows válido. Pon las rutas con espacios entre comillas dobles.";
+"command.reserved" = "FineWine establece %@ para el prefijo seleccionado. No se puede cambiar para un solo programa.";
 "config.debug_card" = "Depuración";
 "config.debug_footnote" = "Canales de depuración de Wine (WINEDEBUG). “-all” es silencioso y el más rápido; “err+all” registra los errores. La salida va a los registros del prefijo.";
 "config.streamline_log_title" = "Registrar la capa de DLSS (NVIDIA Streamline)";
