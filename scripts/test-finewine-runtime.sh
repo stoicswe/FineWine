@@ -36,6 +36,7 @@
 #      (tests/runtime/native-thread-fault.c)
 #   6a. draws Chinese, Japanese and Korean text, and uses each language's code page when asked
 #      (tests/runtime/cjk.c); "Lucida Console" is a fixed-pitch Mac font (lucida-console.c)
+#      and a Chinese console fits Latin and full-width text into columns (console-cells.c)
 #   6b. gives the Dock a program's largest icon, drawn as a Mac app icon (tests/runtime/app-icon.c)
 #   6c. with FINEWINE_TEST_ACTIVATE=1 (it switches apps three times): switching to a program does
 #      not make Wine read the displays again when they have not changed (tests/runtime/idle-window.c)
@@ -1662,6 +1663,19 @@ if "$REPO/build/llvm-mingw/bin/aarch64-w64-mingw32-clang" -O1 -o "$WORK/lucida-c
     *) fail "Lucida Console:"; echo "$out" | head -n 2 ;; esac
 else
   fail "could not build tests/runtime/lucida-console.c"; tail -n 3 "$WORK/lucida-console-build.log"
+fi
+
+# Start a window, not the Unix terminal backend. The child reports failures by exit code.
+if "$REPO/build/llvm-mingw/bin/aarch64-w64-mingw32-clang" -O1 -o "$WINEPREFIX/drive_c/console-cells.exe" \
+     "$REPO/tests/runtime/console-cells.c" >"$WORK/console-cells-build.log" 2>&1; then
+  "$RT/bin/wineserver" -k 2>/dev/null
+  if env -u LANG -u LC_ALL LC_CTYPE=zh_CN.UTF-8 "$RT/bin/wine" start /wait 'C:\console-cells.exe' </dev/null; then
+    pass "Chinese console fits Latin text and wraps wide characters without splitting them"
+  else
+    fail "windowed console cells (console-cells.exe exit $?)"
+  fi
+else
+  fail "could not build tests/runtime/console-cells.c"; tail -n 3 "$WORK/console-cells-build.log"
 fi
 
 # The Dock icon (tests/runtime/app-icon.c, icons from tests/runtime/make-icons.py): every size of

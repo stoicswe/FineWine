@@ -1304,6 +1304,10 @@ input-method ones:
   thread alert waits. `register` and `notify` count multi-wait registration and signal attempts.
   Leave diagnostics off for timings. Run `tests/runtime/bench.c` as a Windows program with
   `sync-detail` to compare wall time per operation and process CPU time (rounded to OS ticks).
+- `0162-conhost-use-normal-console-columns.patch`: PowerShell and other console windows no
+  longer space every letter as wide as the font's widest symbol on East Asian code pages.
+  Full-width text takes two columns. Existing prefixes don't need a font reset.
+  Test: `tests/runtime/console-cells.c`.
 
 Dropped in the move to Wine 12.0-rc1 because upstream has them (doc 54): `0104` (msi: x64 custom
 actions in an x64/ARM64EC custom action server on ARM64; upstream a1e2ee08) and `0125` (win32u:
