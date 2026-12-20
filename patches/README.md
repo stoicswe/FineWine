@@ -49,8 +49,8 @@ directory. Details and authorship: [Licence and provenance](#licence-and-provena
 | `x64/stage2-dwproton` | 41 (`misc` 4, `em-backports` 17, `ace-core` 20) | same | same | Patcher, x64 |
 | `x64/moltenvk` | 7 + 1 SPIRV-Cross | MoltenVK v1.4.2 | `scripts/build-moltenvk.sh` | Patcher (x64 and ARM payloads) and FineWine |
 | `ARM` | 17 (`stage1-macos` 7, `stage2-dwproton/ace-core` 6, `misc` 4) + `winemac-shim/fwalpha.m` | Wine 11.21 | `scripts/build-wine-arm.sh apply` | Patcher, ARM; also the base of FineWine's runtime |
-| `runtime` | 155 | Wine 12.0-rc1, after `ARM` | `scripts/build-finewine-runtime.sh apply` | FineWine |
-| `fex` | 21 | FEX-2612 | `scripts/build-fex.sh` | FineWine |
+| `runtime` | 158 | Wine 12.0-rc1, after `ARM` | `scripts/build-finewine-runtime.sh apply` | FineWine |
+| `fex` | 23 | FEX-2612 | `scripts/build-fex.sh` | FineWine |
 | `dxmt` | 20 + meson cross file | DXMT (`DXMT_COMMIT`) | `scripts/build-dxmt.sh` | FineWine |
 | `dxvk` | 3 | DXVK 1.10.3 from CrossOver's source archive | `scripts/build-dxvk.sh` | FineWine |
 | `gldirect` | 1 | GLDirect (`GLDIRECT_COMMIT`) | `scripts/build-gldirect.sh` | FineWine |
@@ -519,7 +519,9 @@ Doc numbers below refer to [`docs/project-information/`](../docs/project-informa
 | `0155-ntdll` | stop an ARM64EC exception search that repeats the same leaf frame | FineWine |
 | `0156` | start fixed low-address x64 MinGW executables with recognizable startup tables | FineWine |
 | `0157` | enforce mixed 4K page protections during concurrent accesses and notify FEX of data views | FineWine |
+| `0158` | check x64 instructions without repeatedly faulting on a protected neighbour | FineWine |
 | `0159` | skip empty MSync wakes, block instead of spinning on multi-object registration and let WaitAll take abandoned mutexes (restart the prefix before switching builds) | FineWine |
+| `0160` | reduce mixed-page cache collisions and check individual x64 data reads | FineWine |
 
 Not in the folder: `0089` (never used), `0104` and `0125` (dropped, upstream in Wine 12).
 
@@ -1286,6 +1288,13 @@ input-method ones:
   code with committed no-access neighbours, including replacement code in Silver Palace.
   ARM64EC and WoW64 also notify the emulator of data section maps. Ship with FEX 0020–0021.
   Tests: `tests/runtime/precise-pages.c`, `tests/runtime/code-remap.c`.
+- `0158-ntdll-check-instructions-on-mixed-pages.patch`: when a 16K page has an inaccessible
+  neighbour, repeatedly checking writable x64 code can stall playback. FEX 0022 can ask Wine
+  for the checksum of one instruction on a readable executable 4K page. The neighbour stays
+  protected. No game or prefix setting is needed.
+- `0160-ntdll-cache-mixed-page-reads.patch`: pages 4 MiB apart no longer keep evicting one
+  another. FEX 0023 can also ask Wine to read a scalar from a cached page. Wine checks the
+  current permissions on every read. Split and denied reads still take the normal fault path.
 
 Dropped in the move to Wine 12.0-rc1 because upstream has them (doc 54): `0104` (msi: x64 custom
 actions in an x64/ARM64EC custom action server on ARM64; upstream a1e2ee08) and `0125` (win32u:
@@ -1328,6 +1337,8 @@ in both precision modes.
 | `0019` | report the first inaccessible byte of a split instruction |
 | `0020` | track remaps and validate individual instructions from writable executable pages |
 | `0021` | check private executable mappings on an interval miss |
+| `0022` | avoid repeated faults checking writable x64 code on mixed host pages |
+| `0023` | opt in to checked scalar reads on mixed host pages |
 
 - `0001-arm64ec-read-the-teb-from-thread-specific-data-on-macos.patch` replaces FEX's ten reads
   of the TEB through x18 with the thread-specific data lookup the runtime uses.
@@ -1431,6 +1442,15 @@ in both precision modes.
   without using write traps. The slower `FEX_SMCCHECKS=full` is not needed for that case.
   `tests/runtime/code-remap.c` replaces a 145 MiB allocation at the same address and runs
   code at the start, middle and last page. See also `code-rewrite.c` and `code-rewrite-silent.c`.
+- `0022`: with runtime patch 0158, the emulator checks each instruction against the current
+  bytes without a fault on every check. Older runtimes, split instructions and cache misses
+  use the original loads. `code-remap.c` and `code-rewrite-silent.c` cover changes of protection,
+  code replacement and concurrent execution.
+- `0023`: set `FINEWINE_MIXED_READS=1` with runtime patch 0160 for x64 games spending CPU
+  time on repeated reads next to inaccessible pages. Only sites where Wine has emulated a
+  read (or sites sharing the same hint bit) try a checked read. Off by default because even
+  ordinary loads have to test that bit. `tests/runtime/code-remap.c` covers both settings, including
+  unaligned reads, changing permissions and reusing large allocations.
 
 ## `dxmt/` — Direct3D 10 and 11 on Metal
 

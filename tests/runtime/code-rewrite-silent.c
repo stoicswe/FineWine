@@ -177,22 +177,33 @@ static DWORD WINAPI worker(void *arg)
     return 0;
 }
 
-static void with_a_thread(void)
+static void with_a_thread(int mixed)
 {
     HANDLE thread;
+    DWORD old;
+    stop = worker_bad = worker_calls = 0;
     shared = VirtualAlloc(NULL, 0x10000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
     put(shared + PAGE + 0x40, 777);
+    if (mixed && !VirtualProtect(shared + 2 * PAGE, PAGE, PAGE_NOACCESS, &old)) { bad++; goto done; }
     thread = CreateThread(NULL, 0, worker, NULL, 0, NULL);
     while (worker_calls < 1000) Sleep(1);
-    for (unsigned gen = 1; gen <= 3000; gen++)
+    for (unsigned gen = 1; gen <= (mixed ? 64 : 3000); gen++)
     {
+        /* Retire the alias while the other thread is validating code on the same host page. */
+        if (mixed && !VirtualProtect(shared + 3 * PAGE, PAGE, gen & 1 ? PAGE_READONLY : PAGE_READWRITE, &old))
+        {
+            bad++;
+            break;
+        }
         put(shared + 0x40, gen);
         expect("with a thread", shared + 0x40, gen);
     }
     stop = 1;
-    WaitForSingleObject(thread, 5000);
+    if (WaitForSingleObject(thread, 5000) != WAIT_OBJECT_0) { puts("with a thread: stalled"); ExitProcess(1); }
+    CloseHandle(thread);
     if (worker_bad) { printf("with a thread: the other thread's code returned a wrong value %ld times\n", worker_bad); bad++; }
     calls += worker_calls;
+done:
     VirtualFree(shared, 0, MEM_RELEASE);
 }
 
@@ -206,7 +217,10 @@ int main(void)
 #endif
     next_to_data();
     data_later();
-    with_a_thread();
+    with_a_thread(0);
+#ifdef _WIN64
+    with_a_thread(1);
+#endif
     if (bad) { printf("code-rewrite-silent: FAIL %ld of %ld calls ran old code\n", bad, calls); return 1; }
     printf("code-rewrite-silent: ok %ld\n", calls);
     return 0;

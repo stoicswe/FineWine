@@ -264,13 +264,15 @@ else
   # Reuse private and mapped code addresses, and enforce the permissions seen by the guest.
   if "$MINGW" -O1 -o "$WORK/code-remap.exe" "$REPO/tests/runtime/code-remap.c" >"$WORK/code-remap-build.log" 2>&1; then
     for smc in default full; do
-      if [ "$smc" = full ]; then
-        out="$(FEX_SMCCHECKS=full "$RT/bin/wine" "$WORK/code-remap.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
-      else
-        out="$("$RT/bin/wine" "$WORK/code-remap.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
-      fi
-      case "$out" in "code-remap: ok") pass "x64: same-address code remaps and protection faults ($smc SMC)" ;;
-        *) fail "x64 code remaps ($smc SMC): $out" ;; esac
+      for reads in 0 1; do
+        if [ "$smc" = full ]; then
+          out="$(FINEWINE_MIXED_READS=$reads FEX_SMCCHECKS=full "$RT/bin/wine" "$WORK/code-remap.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+        else
+          out="$(FINEWINE_MIXED_READS=$reads "$RT/bin/wine" "$WORK/code-remap.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+        fi
+        case "$out" in "code-remap: ok") pass "x64: same-address code remaps and protection faults ($smc SMC, mixed reads $reads)" ;;
+          *) fail "x64 code remaps ($smc SMC, mixed reads $reads): $out" ;; esac
+      done
     done
   else
     fail "could not build tests/runtime/code-remap.c"; tail -n 3 "$WORK/code-remap-build.log"
