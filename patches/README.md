@@ -519,6 +519,7 @@ Doc numbers below refer to [`docs/project-information/`](../docs/project-informa
 | `0155-ntdll` | stop an ARM64EC exception search that repeats the same leaf frame | FineWine |
 | `0156` | start fixed low-address x64 MinGW executables with recognizable startup tables | FineWine |
 | `0157` | enforce mixed 4K page protections during concurrent accesses and notify FEX of data views | FineWine |
+| `0159` | skip empty MSync wakes, block instead of spinning on multi-object registration and let WaitAll take abandoned mutexes (restart the prefix before switching builds) | FineWine |
 
 Not in the folder: `0089` (never used), `0104` and `0125` (dropped, upstream in Wine 12).
 

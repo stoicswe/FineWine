@@ -65,7 +65,7 @@
 #      mac-dialogs.c)
 #   6i. with FINEWINE_LIVE_CONTROLS=1, shows push buttons, check boxes, radio buttons and progress
 #      bars as live AppKit controls, and only then (tests/runtime/mac-look.c)
-#   7. boots a second prefix with MSync on
+#   7. boots a second prefix with MSync on and exercises shared waits, timeouts and abandonment
 # Wine writes .update-timestamp as soon as a prefix is set up; the registry files only appear
 # when its server exits, so they are not a usable marker. Some checks show a small window for a few
 # seconds (it never takes the focus); no dialogs are shown. Exit status is 0 only if every check passes.
@@ -2805,6 +2805,23 @@ export WINEPREFIX="$WORK/pfx2" WINEMSYNC=1 WINEDEBUG=-all
 if "$RT/bin/wine" wineboot --init </dev/null >"$WORK/msync.log" 2>&1 && [ -f "$WINEPREFIX/.update-timestamp" ] \
    && [ "$("$RT/bin/wine" cmd /c echo msync-ok </dev/null 2>/dev/null | tr -d '\r')" = "msync-ok" ]; then
   pass "boots with MSync on"
+  for arch in aarch64 x86_64; do
+    cc="$REPO/build/llvm-mingw/bin/$arch-w64-mingw32-clang"
+    if [ ! -x "$cc" ]; then
+      echo "  - MSync $arch skipped: no llvm-mingw in build/"
+      continue
+    fi
+    if [ "$arch" = x86_64 ] && [ ! -f "$RT/lib/wine/aarch64-windows/xtajit64.dll.winestub" ]; then
+      echo "  - MSync x86_64 skipped: no FEX in runtime"
+      continue
+    fi
+    if "$cc" -O2 -o "$WORK/msync-$arch.exe" "$REPO/tests/runtime/msync.c" >"$WORK/msync-$arch.log" 2>&1 &&
+       out=$("$RT/bin/wine" "$WORK/msync-$arch.exe" </dev/null 2>>"$WORK/msync-$arch.log") && [[ "$out" == *"msync: ok"* ]]; then
+      pass "MSync $arch: single, multiple and cross-process waits, timeout, abandoned mutex and APC"
+    else
+      fail "MSync $arch"; tail -n 8 "$WORK/msync-$arch.log"
+    fi
+  done
 else fail "MSync boot failed (see below)"; tail -n 5 "$WORK/msync.log"; fi
 
 [ "$failed" = 0 ] && echo "all runtime checks passed" || echo "some runtime checks FAILED"
