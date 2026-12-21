@@ -527,6 +527,7 @@ Doc numbers below refer to [`docs/project-information/`](../docs/project-informa
 | `0164` | msi: set UPGRADINGPRODUCTCODE when removing an older product | FineWine |
 | `0165` | end the Visual C++ redistributable with 0 when a newer runtime is installed (`FINEWINE_VCREDIST_STRICT=1` keeps 1638) | FineWine |
 | `0166` | ole32: `RevokeDragDrop` refuses another process's window instead of releasing its pointer (Tauri/WebView2 launchers crashed) | FineWine |
+| `0167` | winemac: publish the initial display mode atomically so a cold start cannot halve the Retina work area | FineWine |
 
 Not in the folder: `0089` (never used), `0104` and `0125` (dropped, upstream in Wine 12).
 
@@ -1334,6 +1335,10 @@ input-method ones:
   as Windows does, instead of releasing that process's `IDropTarget` pointer. Tauri/wry apps
   with WebView2 revoke every child window, Chromium's cross-process ones included; Hawakening
   Launcher crashed in `IDropTarget_Release`. Test: `tests/runtime/revoke-foreign-drop.c`.
+- `0167-winemac-publish-the-initial-display-mode-atomically.patch`: on a cold start, one desktop
+  could see the other's unfinished display key and report the work area in points even though
+  the monitor was in pixels. Only a complete snapshot is renamed to `Initial Display Mode`.
+  Test: `tests/runtime/retina-start.c`.
 
 Dropped in the move to Wine 12.0-rc1 because upstream has them (doc 54): `0104` (msi: x64 custom
 actions in an x64/ARM64EC custom action server on ARM64; upstream a1e2ee08) and `0125` (win32u:
