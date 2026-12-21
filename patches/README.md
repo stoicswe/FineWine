@@ -529,6 +529,7 @@ Doc numbers below refer to [`docs/project-information/`](../docs/project-informa
 | `0166` | ole32: `RevokeDragDrop` refuses another process's window instead of releasing its pointer (Tauri/WebView2 launchers crashed) | FineWine |
 | `0167` | winemac: publish the initial display mode atomically so a cold start cannot halve the Retina work area | FineWine |
 | `0168` | win32u, winemac: keep a full-screen game's hidden or confined pointer off the Dock | FineWine |
+| `0169` | winemac: keep the compact shader overlay off cache-only and short bursts | FineWine |
 
 Not in the folder: `0089` (never used), `0104` and `0125` (dropped, upstream in Wine 12).
 
@@ -1346,6 +1347,9 @@ input-method ones:
   display. A game's tighter clip still wins and a visible, free cursor stays free. The guard
   follows the key window and releases on focus loss or leaving full screen. Test:
   `tests/winemac/run-fullscreen-cursor.sh`.
+- `0169-winemac-keep-compact-shader-overlay-off-cache-hits.patch`: Compact samples a burst
+  for one tick before doing window work and ignores pipeline-only traffic. Detailed still
+  reports the pipeline counters and cache hits. Test: `tests/runtime/shader-overlay-driver.m`.
 
 Dropped in the move to Wine 12.0-rc1 because upstream has them (doc 54): `0104` (msi: x64 custom
 actions in an x64/ARM64EC custom action server on ARM64; upstream a1e2ee08) and `0125` (win32u:
@@ -1862,6 +1866,8 @@ user's decision). See [37-kosmickrisp-and-vkd3d-proton.md](../docs/project-infor
 | `0052` | retain Metal archives by size, not file count, and back off after a busy checkpoint | FineWine |
 | `0053` | support unlimited Mesa shader caches | FineWine |
 | `0054` | avoid recording Metal pipelines served by an indexed archive | FineWine |
+| `0055` | reuse recently released shader objects in the device pipeline cache | FineWine |
+| `0056` | reuse Metal libraries, keep variant hits independent of builds, count only compiler calls | FineWine |
 
 - `0001-kk-transform-feedback.patch`: VK_EXT_transform_feedback, which vkd3d-proton will not
   create a device without ("Lacking support for transform feedback") and Direct3D stream
@@ -2310,6 +2316,17 @@ Each patch says how it was checked; all four are FineWine's own.
 - `0054`: new archive chunks carry a pipeline index. A matching Metal pipeline can be reused
   without writing it again on every launch. Older chunks and missing or stale indexes still use
   the compiler lookup path. See the replay and stale-index cases in `tests/kosmickrisp/pipeline-archive.m`.
+- `0055`: KosmicKrisp's internal device cache keeps recently released objects in release order
+  (estimated 64 MiB, at most 512 idle objects). A hit reuses the live shader and its Metal
+  pipeline states instead of reading, unpacking and rebuilding them on the calling thread.
+  The estimate is not a cap on GPU memory. This does not resize application caches or the
+  prefix's disk caches. See `tests/moltenvk/shader-activity.c` (`kk`, also `kk stress`).
+- `0056`: reuse identical MSL libraries on one device (128 slots, at most 32 MiB of source)
+  and let draws find existing render variants while another variant builds. `FW_KK_HOT_CACHE=0`
+  disables both in-memory retention in 0055 and library reuse for comparison. Direct archive
+  hits no longer count as compiler calls. `FW_KK_COMPILE_STATS=1` also separates library
+  reuse, archive hits and checkpoint waits. No changes to the disk format or to the safety
+  gate around Metal serialization. See `tests/kosmickrisp/pipeline-archive.m`.
 
 ## `vkd3d-proton/` — Direct3D 12 on KosmicKrisp
 

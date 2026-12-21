@@ -53,7 +53,8 @@
 #      d3d12-dxil-draw.c, d3d12-minmax.c, d3d12-execute-indirect.c, streamline-gates.c,
 #      swapchain-churn.c and the tests of 5)
 #   6e. shows an overlay while shaders compile: the counter's protocol; what MoltenVK and
-#      KosmicKrisp count (tests/moltenvk/shader-activity.c); the overlay over ARM64, x64 and 32-bit
+#      KosmicKrisp count, and KosmicKrisp shader reuse under contention and eviction
+#      (tests/moltenvk/shader-activity.c); the overlay over ARM64, x64 and 32-bit
 #      windows with injected compiles, its macOS 15 material, none for a console program, on screen
 #      over a window partly past the screen's edge
 #      (tests/runtime/shader-overlay.c, shader-overlay-driver.m, shader-activity-protocol.c); and with
@@ -2788,10 +2789,15 @@ elif clang -O1 -Wno-missing-braces -I"$VKH" -I"$SRC/include" -I"$WORK" -o "$WORK
   [ -f "$KK_LIB" ] && [ "${KK_MACOS%%.*}" -ge 26 ] 2>/dev/null && ov_drivers="$ov_drivers kk:$KK_LIB"
   for d in $ov_drivers; do
     name="${d%%:*}"; lib="${d#*:}"; bad=""
-    out="$(MVK_CONFIG_LOG_LEVEL=1 "$WORK/shader-activity" "$lib" "$name" 2>&1)"
+    # A pre-existing archive would correctly skip the compiler calls counted here.
+    out="$(MVK_CONFIG_LOG_LEVEL=1 MESA_SHADER_CACHE_DIR="$WORK" FW_KK_PIPELINE_ARCHIVE_DIR=0 "$WORK/shader-activity" "$lib" "$name" 2>&1)"
     case "$out" in *"fwcount: ok"*) ;; *) bad="$bad counts"; echo "$out" | grep -a 'FAIL' | tail -n 4 ;; esac
-    out="$(MVK_CONFIG_LOG_LEVEL=1 "$WORK/shader-activity-noblock" "$lib" "$name" 2>&1)"
+    out="$(MVK_CONFIG_LOG_LEVEL=1 MESA_SHADER_CACHE_DIR="$WORK" FW_KK_PIPELINE_ARCHIVE_DIR=0 "$WORK/shader-activity-noblock" "$lib" "$name" 2>&1)"
     case "$out" in *"fwcount: ok"*) ;; *) bad="$bad without-the-block"; echo "$out" | tail -n 2 ;; esac
+    if [ "$name" = kk ]; then
+      out="$(MESA_SHADER_CACHE_DIR="$WORK" FW_KK_PIPELINE_ARCHIVE_DIR=0 "$WORK/shader-activity" "$lib" kk stress 2>&1)"
+      case "$out" in *"fwcount: ok"*) ;; *) bad="$bad hot-cache"; echo "$out" | tail -n 6 ;; esac
+    fi
     label="MoltenVK"; [ "$name" = kk ] && label="KosmicKrisp"
     if [ -z "$bad" ]; then pass "$label counts each Metal library, specialization and pipeline state it compiles, and not its own or cached ones; it works unchanged without the counter"
     else fail "$label's shader-compile counting:$bad"; fi
@@ -2844,7 +2850,7 @@ if [ "$ov_glsl" = 1 ]; then
   ov_real(){
     local arch="$1" mode="$2" count="$3" pause="$4" min="$5" log shown hidden; shift 5
     log="$WORK/ovr-$arch-$mode.log"
-    env "$@" WINEDEBUG=-all,+fwoverlay DXMT_SHADER_CACHE=0 perl -e 'alarm 120; exec @ARGV' \
+    env "$@" WINEDEBUG=-all,+fwoverlay DXMT_SHADER_CACHE=0 FW_KK_PIPELINE_ARCHIVE_DIR=0 MESA_SHADER_CACHE_DIR="$WORK" perl -e 'alarm 120; exec @ARGV' \
       "$RT/bin/wine" "$WORK/shader-overlay-compile-$arch.exe" "$mode" "$count" "$pause" 4 </dev/null >"$log" 2>&1
     grep -aq "shader-overlay-compile: ok $mode $count" "$log" || { echo " $arch/$mode(program: $(grep -a '^shader-overlay-compile: ' "$log" | tail -n 1 | tr -d '\r'))"; return; }
     shown="$(grep -a 'shown over window' "$log" | head -n 1 | tr -d '\r' | sed -n 's/.* finished \([0-9]*\)$/\1/p')"
@@ -2862,7 +2868,8 @@ if [ "$ov_glsl" = 1 ]; then
     for arch in $ov_exes; do
       [ "$arch" = i686 ] && [ ! -f "$RT/lib/dxmt/i386-windows/d3d11.dll" ] && continue
       # Each round: a vertex and a pixel shader translated, and a pipeline state.
-      bad="$bad$(ov_real "$arch" d3d11 20 0 60 WINEDLLPATH="$RT/lib/dxmt")"; archs="$archs $arch"
+      # Space out the rounds so even a fast Mac crosses Compact's first sample.
+      bad="$bad$(ov_real "$arch" d3d11 20 20 60 WINEDLLPATH="$RT/lib/dxmt")"; archs="$archs $arch"
     done
     if [ -n "$archs" ] && [ -z "$bad" ]; then pass "the overlay shows while Direct3D 11 shaders compile through DXMT, counts them and goes:$archs"
     elif [ -n "$archs" ]; then fail "the overlay with Direct3D 11 compiles through DXMT:$bad"; fi

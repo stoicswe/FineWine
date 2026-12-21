@@ -11,6 +11,13 @@
 #import <Metal/MTL4RenderPipeline.h>
 
 #include "mtl_compiler.h"
+#include "../vulkan/finewine_shader_activity.h"
+
+/* Only the pipeline calls in this direct bridge test are instrumented. */
+__attribute__((visibility("default"), used))
+struct finewine_shader_activity finewine_shader_activity = {
+   FINEWINE_SHADER_ACTIVITY_VERSION, sizeof(struct finewine_shader_activity)
+};
 
 #include <stdarg.h>
 #include <stdatomic.h>
@@ -76,7 +83,7 @@ compile_and_check(mtl_compiler *compiler, id<MTLDevice> dev, unsigned value)
       MTL_MATH_MODE_SAFE, MTL_MATH_FLOATING_POINT_FUNCTIONS_PRECISE);
    require(lib != NULL, "could not compile Metal shader");
    mtl_function_descriptor *fn = mtl_new_library_function_descriptor(lib, "test");
-   mtl_compute_pipeline_state *pipeline = mtl_new_compute_pipeline_state(compiler, fn, 32, false);
+   mtl_compute_pipeline_state *pipeline = mtl_new_compute_pipeline_state(compiler, fn, 32, false, true);
    require(pipeline != NULL, "could not compile Metal pipeline");
    if (dev) {
       id<MTLBuffer> buffer = [dev newBufferWithLength:sizeof(unsigned) options:MTLResourceStorageModeShared];
@@ -121,7 +128,7 @@ compile_render(mtl_compiler *compiler, MTLPixelFormat format)
    mtl_render_pipeline_descriptor_set_vertex_shader((mtl_render_pipeline_descriptor *)desc, vert);
    mtl_render_pipeline_descriptor_set_fragment_shader((mtl_render_pipeline_descriptor *)desc, frag);
    desc.colorAttachments[0].pixelFormat = format;
-   mtl_render_pipeline_state *pipeline = mtl_new_render_pipeline(compiler, (mtl_render_pass_descriptor *)desc);
+   mtl_render_pipeline_state *pipeline = mtl_new_render_pipeline(compiler, (mtl_render_pass_descriptor *)desc, true);
    require(pipeline != NULL, "could not compile Metal render pipeline");
    [(id)pipeline release];
    [desc release];
@@ -266,6 +273,11 @@ main(int argc, char **argv)
                        "changed render descriptor did not follow the expected archive path");
             }
          }
+         require(finewine_shader_activity.started == finewine_shader_activity.finished,
+                 "unbalanced pipeline compile counter");
+         if (!stale)
+            require(finewine_shader_activity.finished == (seed ? 9 : mixed ? 2 : 0),
+                    "an archive hit counted as a compile or a compiler call was lost");
          check_archives(dev, dir, saved);
       } else {
          check_archives(dev, dir, previous);
