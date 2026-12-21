@@ -38,6 +38,8 @@
 #      (tests/runtime/cjk.c); "Lucida Console" is a fixed-pitch Mac font (lucida-console.c)
 #      and a Chinese console fits Latin and full-width text into columns (console-cells.c)
 #   6b. gives the Dock a program's largest icon, drawn as a Mac app icon (tests/runtime/app-icon.c)
+#   6b2. publishes a complete initial display mode and a Retina work area on cold start
+#      (tests/runtime/retina-start.c)
 #   6c. with FINEWINE_TEST_ACTIVATE=1 (it switches apps three times): switching to a program does
 #      not make Wine read the displays again when they have not changed (tests/runtime/idle-window.c)
 #   6d. with KosmicKrisp in the runtime and on macOS 26 or later: a Vulkan device and a window
@@ -1719,6 +1721,24 @@ if "$REPO/build/llvm-mingw/bin/x86_64-w64-mingw32-clang" -O1 -o "$WORK/revoke-fo
     *) fail "RevokeDragDrop on another process's window:"; echo "$out" | grep -E "^FAIL" | head -n 2 ;; esac
 else
   fail "could not build tests/runtime/revoke-foreign-drop.c"; tail -n 3 "$WORK/revoke-foreign-drop-build.log"
+fi
+
+# A new server has no Initial Display Mode yet. Keep Retina and 192 DPI out of pfx1.
+if "$MINGWA" -O1 -o "$WORK/retina-start.exe" "$REPO/tests/runtime/retina-start.c" -ladvapi32 -luser32 \
+     >"$WORK/retina-build.log" 2>&1; then
+  if ( export WINEPREFIX="$WORK/pfx-retina" FINEWINE_FULLSCREEN=space FINEWINE_WINEBOOT_WAIT=0
+       "$RT/bin/wine" wineboot --init &&
+       "$RT/bin/wine" reg add 'HKCU\Software\Wine\Mac Driver' /v RetinaMode /d y /f &&
+       "$RT/bin/wine" reg add 'HKCU\Control Panel\Desktop' /v LogPixels /t REG_DWORD /d 192 /f &&
+       "$RT/bin/wineserver" -w &&
+       "$RT/bin/wine" "$WORK/retina-start.exe" ) </dev/null >"$WORK/retina-start.log" 2>&1 &&
+     grep -q 'retina-start: ok' "$WORK/retina-start.log"; then
+    pass "the first display mode is complete and the Retina work area is in pixels"
+  else
+    fail "Retina desktop on cold start"; tail -n 5 "$WORK/retina-start.log"
+  fi
+else
+  fail "could not build tests/runtime/retina-start.c"; tail -n 3 "$WORK/retina-build.log"
 fi
 
 # "Lucida Console" is a Mac monospaced font (runtime patch 0129, from Proton 11.0-3): without
