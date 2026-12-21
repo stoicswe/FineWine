@@ -16,6 +16,16 @@ public struct ShaderCacheLimit: Codable, Equatable, Sendable {
     }
 }
 
+/// Independent budgets per prefix, not a shared pool of disk space.
+public struct ShaderCacheLimits: Codable, Equatable, Sendable {
+    public var archive = ShaderCacheLimit(gib: 32)
+    public var mesa = ShaderCacheLimit(gib: 16)
+
+    public init() {}
+
+    public var isValid: Bool { archive.gib != nil && mesa.gib != nil }
+}
+
 /// The compiled shaders kept on disk for the programs of a prefix, and their removal.
 ///
 /// Several things keep them. Metal keeps what it compiled per program that draws, by the

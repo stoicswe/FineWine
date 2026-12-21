@@ -891,6 +891,9 @@
 "config.skip_unreal_setup_title" = "Unreal Engine 셰이더 준비 건너뛰기";
 "config.skip_unreal_setup_desc" = "Unreal Engine 게임이 모든 셰이더를 먼저 컴파일하지 않고 시작합니다(\"Setup in progress\"). 더 빨리 시작하지만, 각 셰이더를 처음 쓸 때 만들기 때문에 플레이 중 끊김이 생깁니다.";
 "shadercache.card" = "컴파일된 셰이더";
+"shadercache.defaults" = "기본 셰이더 캐시 한도";
+"shadercache.defaults_desc" = "한도는 프리픽스마다 별도로 적용됩니다. 백그라운드 준비가 꺼져 있어도 기본값을 선택한 항목은 이 설정을 따릅니다.";
+"shadercache.inherit" = "기본값을 선택하면 설정 › 셰이더 준비의 한도를 사용합니다.";
 "shadercache.archive_limit" = "Metal 파이프라인 아카이브 한도";
 "shadercache.mesa_limit" = "Mesa 셰이더 캐시 한도";
 "shadercache.presets" = "프리셋 선택";

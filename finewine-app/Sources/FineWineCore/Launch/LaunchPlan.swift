@@ -280,12 +280,13 @@ public struct LaunchPlanner {
         if vulkan.driver == .kosmickrisp {
             let settings = prefix.metadata.settings
             let supportsLimits = runtime.supportsShaderCacheLimits
-            let archive = settings.pipelineArchiveLimit
+            let limits = settings.shaderCacheLimits(defaults: ShaderPreparation.cacheLimits)
+            let archive = limits.archive
             if settings.metalPipelineArchive, let gib = archive.gib {
                 env[Self.pipelineArchiveVariable] = ShaderCaches.kosmicKrispArchiveDirectory(inPrefix: prefix.directory).path
                 env[Self.pipelineArchiveSizeVariable] = supportsLimits && archive.unlimited ? "0" : String(gib * 1024)
             }
-            let mesa = settings.mesaShaderLimit
+            let mesa = limits.mesa
             env[Self.mesaCacheVariable] = ShaderCaches.mesaDirectory(inPrefix: prefix.directory).path
             if let gib = mesa.gib {
                 env[Self.mesaCacheSizeVariable] = supportsLimits && mesa.unlimited ? "unlimited" : "\(gib)G"

@@ -446,8 +446,24 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
     /// there instead of having Metal compile it again. Beside Metal's own cache, which is shared
     /// and limited. Only programs on KosmicKrisp use it. Cleared with the prefix's shader caches.
     public var metalPipelineArchive: Bool = true
-    public var pipelineArchiveLimit = ShaderCacheLimit(gib: 32)
-    public var mesaShaderLimit = ShaderCacheLimit(gib: 16)
+    /// Keep the last manual values when switching back to Default. Editing either
+    /// value (including a preset or Unlimited) makes just that limit independent.
+    public var useGlobalPipelineArchiveLimit = true
+    public var pipelineArchiveLimit = ShaderCacheLimits().archive {
+        didSet { useGlobalPipelineArchiveLimit = false }
+    }
+    public var useGlobalMesaShaderLimit = true
+    public var mesaShaderLimit = ShaderCacheLimits().mesa {
+        didSet { useGlobalMesaShaderLimit = false }
+    }
+
+    public func shaderCacheLimits(defaults: ShaderCacheLimits) -> ShaderCacheLimits {
+        var limits = defaults
+        if !useGlobalPipelineArchiveLimit { limits.archive = pipelineArchiveLimit }
+        if !useGlobalMesaShaderLimit { limits.mesa = mesaShaderLimit }
+        return limits
+    }
+
     /// Fit shader compilation to this Mac: Metal may use as many compiler threads as it can
     /// (`FW_KK_MAX_CONCURRENT_COMPILATION`, KosmicKrisp), and Unreal Engine games compile their
     /// pipelines ahead of time with one thread per performance core
@@ -709,6 +725,12 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         metalPipelineArchive = try c.decodeIfPresent(Bool.self, forKey: .metalPipelineArchive) ?? d.metalPipelineArchive
         pipelineArchiveLimit = try c.decodeIfPresent(ShaderCacheLimit.self, forKey: .pipelineArchiveLimit) ?? d.pipelineArchiveLimit
         mesaShaderLimit = try c.decodeIfPresent(ShaderCacheLimit.self, forKey: .mesaShaderLimit) ?? d.mesaShaderLimit
+        // Older versions always wrote both stock sizes. Only those exact finite
+        // values migrate to Default. A saved explicit choice wins from now on.
+        useGlobalPipelineArchiveLimit = try c.decodeIfPresent(Bool.self, forKey: .useGlobalPipelineArchiveLimit)
+            ?? (pipelineArchiveLimit == d.pipelineArchiveLimit)
+        useGlobalMesaShaderLimit = try c.decodeIfPresent(Bool.self, forKey: .useGlobalMesaShaderLimit)
+            ?? (mesaShaderLimit == d.mesaShaderLimit)
         tuneShaderCompilation = try c.decodeIfPresent(Bool.self, forKey: .tuneShaderCompilation) ?? d.tuneShaderCompilation
         skipUnrealShaderSetup = try c.decodeIfPresent(Bool.self, forKey: .skipUnrealShaderSetup) ?? d.skipUnrealShaderSetup
         debugChannels = try c.decodeIfPresent(String.self, forKey: .debugChannels) ?? d.debugChannels
@@ -818,7 +840,7 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         if let desktop = virtualDesktop, desktop.width < 640 || desktop.height < 480 {
             problems.append(tr("validation.desktop_min"))
         }
-        if pipelineArchiveLimit.gib == nil || mesaShaderLimit.gib == nil {
+        if !shaderCacheLimits(defaults: ShaderCacheLimits()).isValid {
             problems.append(tr("validation.shader_cache_limit", String(ShaderCacheLimit.maximumGiB)))
         }
         for variable in environment where !EnvironmentVariable.isValidName(variable.name) {

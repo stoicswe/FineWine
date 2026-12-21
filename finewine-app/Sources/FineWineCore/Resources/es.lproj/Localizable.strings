@@ -999,6 +999,9 @@
 "shaderoverlay.compact" = "Compacto";
 "shaderoverlay.detailed" = "Detallado";
 "shadercache.card" = "Shaders compilados";
+"shadercache.defaults" = "Límites predeterminados de caché de shaders";
+"shadercache.defaults_desc" = "Los límites se aplican a cada prefijo por separado. Los que estén en Predeterminado siguen estos ajustes incluso con la preparación en segundo plano desactivada.";
+"shadercache.inherit" = "Elige Predeterminado para usar el límite de Ajustes › Preparación de shaders.";
 "shadercache.archive_limit" = "Límite del archivo de pipelines de Metal";
 "shadercache.mesa_limit" = "Límite de la caché de shaders de Mesa";
 "shadercache.presets" = "Elegir un tamaño";

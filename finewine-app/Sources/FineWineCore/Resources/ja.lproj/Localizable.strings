@@ -891,6 +891,9 @@
 "config.skip_unreal_setup_title" = "Unreal Engine のシェーダー準備を省く";
 "config.skip_unreal_setup_desc" = "Unreal Engine のゲームは最初にすべてのシェーダーをコンパイルせずに起動します（「Setup in progress」）。早く起動しますが、各シェーダーを初めて使うときにコンパイルするため、プレイ中にカクつきます。";
 "shadercache.card" = "コンパイル済みシェーダー";
+"shadercache.defaults" = "シェーダーキャッシュのデフォルト上限";
+"shadercache.defaults_desc" = "上限はプレフィックスごとに適用されます。「デフォルト」を選択した項目は、バックグラウンドでの準備がオフでもこの設定に従います。";
+"shadercache.inherit" = "「デフォルト」を選択すると、「設定 › シェーダーの準備」の上限を使用します。";
 "shadercache.archive_limit" = "Metal パイプラインアーカイブの上限";
 "shadercache.mesa_limit" = "Mesa シェーダーキャッシュの上限";
 "shadercache.presets" = "プリセットを選択";

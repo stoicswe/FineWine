@@ -999,6 +999,9 @@
 "shaderoverlay.compact" = "Compact";
 "shaderoverlay.detailed" = "Detailed";
 "shadercache.card" = "Compiled shaders";
+"shadercache.defaults" = "Default shader cache limits";
+"shadercache.defaults_desc" = "Each prefix gets its own allowance. Limits set to Default follow these settings even when background preparation is off.";
+"shadercache.inherit" = "Select Default to use the limit in Settings › Shader preparation.";
 "shadercache.archive_limit" = "Metal pipeline archive limit";
 "shadercache.mesa_limit" = "Mesa shader cache limit";
 "shadercache.presets" = "Choose a preset";

@@ -884,6 +884,9 @@
 "config.skip_unreal_setup_title" = "تخطي تجهيز مظللات ألعاب Unreal Engine";
 "config.skip_unreal_setup_desc" = "تبدأ ألعاب Unreal Engine دون تجميع كل مظللاتها أولًا (\"Setup in progress\"). تبدأ أسرع، لكنها تتقطع أثناء اللعب لأن كل مظلل يُبْنى عند أول استخدام له.";
 "shadercache.card" = "المظللات المجمّعة (Shaders)";
+"shadercache.defaults" = "الحدود الافتراضية لذاكرة تخزين المظللات المؤقتة";
+"shadercache.defaults_desc" = "تُطبَّق الحدود على كل حاوية على حدة. تتبع الخيارات المضبوطة على «افتراضي» هذه الإعدادات حتى عند إيقاف التحضير في الخلفية.";
+"shadercache.inherit" = "اختر «افتراضي» لاستخدام الحد المحدد في الإعدادات › تجهيز المظللات (Shaders).";
 "shadercache.archive_limit" = "حد أرشيف خطوط معالجة Metal";
 "shadercache.mesa_limit" = "حد ذاكرة تخزين مظللات Mesa";
 "shadercache.presets" = "اختيار حجم جاهز";

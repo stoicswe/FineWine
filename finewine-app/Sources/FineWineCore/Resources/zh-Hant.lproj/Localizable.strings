@@ -891,6 +891,9 @@
 "config.skip_unreal_setup_title" = "略過 Unreal Engine 著色器準備";
 "config.skip_unreal_setup_desc" = "Unreal Engine 遊戲啟動時不再先編譯全部著色器（「Setup in progress」）。啟動更快，但每個著色器在首次需要時才建立，遊戲過程中會出現卡頓。";
 "shadercache.card" = "已編譯的著色器";
+"shadercache.defaults" = "全域著色器快取上限";
+"shadercache.defaults_desc" = "每個容器分別使用以下上限。容器中設為「預設」的項目會隨這裡的設定變更，無需開啟背景準備。";
+"shadercache.inherit" = "選取「預設」即可沿用「設定 › 著色器準備」中的全域上限。";
 "shadercache.archive_limit" = "Metal 管線封存上限";
 "shadercache.mesa_limit" = "Mesa 著色器快取上限";
 "shadercache.presets" = "選擇預設容量";

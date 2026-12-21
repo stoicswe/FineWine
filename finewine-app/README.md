@@ -194,14 +194,19 @@ patches 0095-0097). See
 
 ### Shader cache sizes
 
-In a prefix's Configuration > Graphics > Compiled shaders, KosmicKrisp has two separate
-limits: Metal pipeline archives (32 GiB) and Mesa shaders (16 GiB). These are disk budgets,
-not reservations. Type a positive whole number in GiB, choose a preset from 1 to 256 GiB,
-or select Unlimited for either cache. Apply and restart the program. Unlimited stops
-size-based eviction and can fill the disk. It does not change macOS' own Metal caches or
-vkd3d-proton's separate Direct3D 12 cache. Changing a limit does not clear the caches.
+Settings > Shader preparation sets KosmicKrisp's default limits for **each** prefix:
+32 GiB for Metal pipeline archives and 16 GiB for Mesa shaders. These are separate disk
+budgets, not reservations or a shared pool. They apply even with background preparation off.
 
-On older runtimes only the numeric fields are available. They use the last finite sizes and
+In Configuration > Graphics > Compiled shaders, each limit set to **Default** follows
+changes in Settings. Uncheck Default to override just that limit. Existing custom sizes and
+Unlimited choices stay independent; old stock sizes become Default. Type a positive whole
+number in GiB, choose a preset from 1 to 256 GiB, or select Unlimited. Apply and restart
+the program. Unlimited stops size-based eviction and can fill the disk. It does not change
+macOS' own Metal caches or vkd3d-proton's separate Direct3D 12 cache. Changing a limit does
+not clear the caches.
+
+Older runtimes offer Default or a numeric override. They use the last finite sizes and
 may still enforce a file-count limit. Explicit environment variables override the controls.
 The list refreshes every 15 seconds while the prefix runs, on exit and on request. Quit the
 prefix's programs before using Clear. To also clear the shared Metal caches, quit programs

@@ -16,8 +16,24 @@ public enum ShaderPreparation {
     public static let prepareKey = "PrepareShadersInBackground"
     /// Share the shader lists with the user's other Macs through iCloud Drive.
     public static let iCloudKey = "SyncShaderListsWithICloud"
-    /// Where the switches are read from. Tests use a suite of their own.
+    public static let cacheLimitsKey = "ShaderCacheLimitsPerPrefix"
+    /// Where the settings are read from. Tests use a suite of their own.
     nonisolated(unsafe) public static var defaults: UserDefaults = .standard
+
+    /// Read the pair together so a launch sees either the old or the new budgets.
+    public static func cacheLimits(from data: Data?) -> ShaderCacheLimits {
+        guard let data, let limits = try? JSONDecoder().decode(ShaderCacheLimits.self, from: data),
+              limits.isValid else { return ShaderCacheLimits() }
+        return limits
+    }
+
+    public static var cacheLimits: ShaderCacheLimits {
+        get { cacheLimits(from: defaults.data(forKey: cacheLimitsKey)) }
+        set {
+            guard newValue.isValid, let data = try? JSONEncoder().encode(newValue) else { return }
+            defaults.set(data, forKey: cacheLimitsKey)
+        }
+    }
 
     public static var prepares: Bool { defaults.bool(forKey: prepareKey) }
     public static var syncs: Bool { defaults.bool(forKey: iCloudKey) }
