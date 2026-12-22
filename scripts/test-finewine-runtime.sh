@@ -69,7 +69,8 @@
 #      mac-dialogs.c)
 #   6i. with FINEWINE_LIVE_CONTROLS=1, shows push buttons, check boxes, radio buttons and progress
 #      bars as live AppKit controls, and only then (tests/runtime/mac-look.c)
-#   7. boots a second prefix with MSync on and exercises shared waits, timeouts and abandonment
+#   7. boots a second prefix with MSync on and exercises shared waits, timeouts, abandonment
+#      and threadpool timer rearming, expiry and cancellation
 # Wine writes .update-timestamp as soon as a prefix is set up; the registry files only appear
 # when its server exits, so they are not a usable marker. Some checks show a small window for a few
 # seconds (it never takes the focus); no dialogs are shown. Exit status is 0 only if every check passes.
