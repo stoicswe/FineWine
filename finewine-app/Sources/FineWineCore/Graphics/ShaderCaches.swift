@@ -44,9 +44,8 @@ public struct ShaderCacheLimits: Codable, Equatable, Sendable {
 /// the prefix, and they are also cleared when the runtime changes (`GLDirect.prepareCache`).
 ///
 /// A cache is only ever a shortcut: removing one costs a recompilation the next time a game
-/// runs (stutter while shaders are built again) and nothing else. They are cleared when a
-/// prefix changes what Direct3D is drawn with, so that nothing built for the one path is
-/// left for the other.
+/// runs (stutter while shaders are built again) and nothing else. Changing what draws Direct3D
+/// clears the prefix's private caches. Only a manual clear can also remove shared Metal caches.
 public struct ShaderCaches {
     /// macOS' per-user cache folder (`DARWIN_USER_CACHE_DIR`), where Metal and DXMT keep theirs.
     public var systemCacheDirectory: URL?

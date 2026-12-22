@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 /* Link with the prepared Mesa mtl_compiler.m.o, Metal, Foundation and zlib.
- * Usage: pipe-archive write|read|gate|seed|replay|mixed|stale scratch-directory MiB
- * Use a fresh directory for write, gate or seed. For deduplication, run seed,
+ * Usage: pipe-archive write|read|gate|batch|burst|recover|seed|replay|mixed|stale scratch-directory MiB
+ * Use a fresh directory for write, gate, batch or seed. Run burst and recover
+ * twice each, with a fresh unlimited directory per pair. For deduplication, run seed,
  * replay, mixed, replay, stale, replay in separate processes against the same
  * unlimited directory. Stale damages the index, not the Metal binaries.
  */
@@ -22,6 +23,7 @@ struct finewine_shader_activity finewine_shader_activity = {
 #include <stdarg.h>
 #include <stdatomic.h>
 #include <sys/xattr.h>
+#include <time.h>
 #include <unistd.h>
 
 static dispatch_semaphore_t drain_timed_out;
@@ -159,17 +161,23 @@ rotate_indexes(NSString *dir, NSArray<NSString *> *files)
 int
 main(int argc, char **argv)
 {
-   require(argc == 4, "usage: pipe-archive write|read|gate|seed|replay|mixed|stale scratch-directory MiB");
+   require(argc == 4, "usage: pipe-archive write|read|gate|batch|burst|recover|seed|replay|mixed|stale scratch-directory MiB");
    bool write = !strcmp(argv[1], "write");
    bool gate = !strcmp(argv[1], "gate");
+   bool batch = !strcmp(argv[1], "batch");
+   bool burst = !strcmp(argv[1], "burst");
+   bool recover = !strcmp(argv[1], "recover");
    bool seed = !strcmp(argv[1], "seed");
    bool replay = !strcmp(argv[1], "replay");
    bool mixed = !strcmp(argv[1], "mixed");
    bool stale = !strcmp(argv[1], "stale");
-   require(write || gate || seed || replay || mixed || stale || !strcmp(argv[1], "read"), "invalid mode");
-   if (gate) {
+   require(write || gate || batch || burst || recover || seed || replay || mixed || stale ||
+           !strcmp(argv[1], "read"), "invalid mode");
+   if (burst || recover)
+      setenv("FW_KK_PIPELINE_ARCHIVE_FLUSH_S", "120", 1);
+   if (gate || batch) {
       drain_timed_out = dispatch_semaphore_create(0);
-      setenv("FW_KK_PIPELINE_ARCHIVE_FLUSH_S", "1", 1);
+      setenv("FW_KK_PIPELINE_ARCHIVE_FLUSH_S", batch ? "120" : "1", 1);
    }
    setenv("FW_KK_PIPELINE_ARCHIVE_DIR", argv[2], 1);
    setenv("FW_KK_PIPELINE_ARCHIVE_MAX_MB", argv[3], 1);
@@ -221,14 +229,47 @@ main(int argc, char **argv)
             require(previous.count == 12, "unlimited mode removed completed checkpoints");
          if (bounded)
             require(evicted, "test did not exceed the active byte budget");
-      } else if (gate) {
+      } else if (gate || batch) {
          require(previous.count == 0, "expected an empty archive directory");
          mtl_fw_build_begin(); /* Stand in for a long-running Metal build. */
          compile(compiler, 42);
-         require(!dispatch_semaphore_wait(drain_timed_out, dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC)),
-                 "periodic checkpoint did not attempt to drain the active build");
+         if (batch) {
+            /* Reach the 64-call threshold before the 120 s timer is due. */
+            for (unsigned i = 1; i < 64; i++) {
+               mtl_fw_build_begin();
+               mtl_fw_build_end();
+            }
+         }
+         uint64_t longest = 0, start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+         /* Probe admission, not the time to compile a shader. Keep the timer
+          * case below the batch threshold until its first checkpoint. */
+         do {
+            uint64_t t = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+            mtl_fw_build_begin();
+            uint64_t elapsed = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - t;
+            longest = MAX(longest, elapsed);
+            mtl_fw_build_end();
+         } while (dispatch_semaphore_wait(drain_timed_out, dispatch_time(DISPATCH_TIME_NOW,
+                     (batch ? 1 : 50) * NSEC_PER_MSEC)) &&
+                  clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start < 8 * NSEC_PER_SEC);
+         uint64_t elapsed = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start;
+         printf("%s: longest admission wait %.3f ms, first deferral %.3f ms\n", argv[1],
+                longest / 1e6, elapsed / 1e6);
+         require(atomic_load(&drain_timeouts) == 1, "checkpoint did not attempt to drain the active build");
+         /* Allow for scheduling jitter and, for the timer, an extra tick. */
+         require(longest < 500 * NSEC_PER_MSEC && elapsed < (batch ? 1 : 3) * NSEC_PER_SEC,
+                 "background checkpoint stalled new builds");
          require(dispatch_semaphore_wait(drain_timed_out, dispatch_time(DISPATCH_TIME_NOW, 6 * NSEC_PER_SEC)) != 0,
-                 "periodic checkpoint drained the same long build again without cooldown");
+                 "checkpoint drained the same long build again without cooldown");
+         if (batch) {
+            /* New captures must trigger another attempt before the 30 s cooldown. */
+            for (unsigned i = 0; i < 64; i++) {
+               mtl_fw_build_begin();
+               mtl_fw_build_end();
+            }
+            require(!dispatch_semaphore_wait(drain_timed_out, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)),
+                    "another full batch did not retry the drain");
+         }
          require(chunks(dir).count == 0, "checkpoint serialized during an active build");
          mtl_fw_build_end();
          /* The periodic checkpoint must work without release and without waiting out the cooldown. */
@@ -238,7 +279,84 @@ main(int argc, char **argv)
          NSSet *saved = chunks(dir);
          require(saved.count == 1, "checkpoint did not recover when builds became idle");
          check_archives(dev, dir, saved);
-         require(atomic_load(&drain_timeouts) == 1, "unexpected extra drain timeouts");
+         require(atomic_load(&drain_timeouts) == (batch ? 2u : 1u), "unexpected extra drain timeouts");
+         NSString *path = [dir stringByAppendingPathComponent:saved.anyObject];
+         require(getxattr(path.fileSystemRepresentation, "org.finewine.kk-pipelines.v1", NULL, 0, 0,
+                          XATTR_NOFOLLOW) == sizeof(uint64_t), "deferral lost the pending pipeline key");
+      } else if (recover) {
+         if (!previous.count) {
+            /* Block only the first private staging path in this disposable directory. */
+            NSString *root = [dir stringByAppendingPathComponent:@".staging"];
+            NSArray *sessions = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:root error:nil];
+            require(sessions.count == 1, "expected a private staging directory");
+            NSString *session = sessions.firstObject;
+            NSString *blocked = [[root stringByAppendingPathComponent:session]
+               stringByAppendingPathComponent:[session stringByAppendingString:@"-0000.mtl4archive"]];
+            FILE *file = fopen(blocked.fileSystemRepresentation, "wx");
+            require(file != NULL, "could not reserve first staging path");
+            fclose(file);
+            compile(compiler, 10);
+            mtl_fw_pipeline_archive_write();
+            require(chunks(dir).count == 0, "staging failure published a chunk");
+
+            mtl_fw_build_begin();
+            uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+            mtl_fw_pipeline_archive_write();
+            uint64_t elapsed = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start;
+            mtl_fw_build_end();
+            require(elapsed >= 2 * NSEC_PER_SEC && !chunks(dir).count,
+                    "release did not wait for the held build");
+            mtl_fw_pipeline_archive_write();
+            require(chunks(dir).count == 1, "release lost deferred captures");
+            compile(compiler, 11); /* Only atexit can save this one. */
+         } else {
+            require(previous.count == 2, "expected release and exit checkpoints");
+            check_archives(dev, dir, previous);
+            compile_and_check(compiler, dev, 10);
+            compile_and_check(compiler, dev, 11);
+            require(!finewine_shader_activity.started, "recovery required recompilation");
+         }
+      } else if (burst) {
+         enum { workers = 6, per_worker = 32, count = workers * per_worker };
+         bool cold = !previous.count;
+         __block atomic_bool progress = false;
+         dispatch_apply(workers, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t worker) {
+            for (unsigned i = 0; i < per_worker; i++) {
+               @autoreleasepool {
+                  unsigned value = (unsigned)worker * per_worker + i;
+                  if (cold) {
+                     if (i && !atomic_load(&progress) && chunks(dir).count)
+                        atomic_store(&progress, true);
+                     compile(compiler, value);
+                     /* Simulate an overlapping slow capture without nesting a gate. */
+                     mtl_fw_build_begin();
+                     usleep(6000);
+                     mtl_fw_build_end();
+                  } else {
+                     compile_and_check(compiler, dev, value);
+                  }
+               }
+            }
+         });
+         mtl_fw_pipeline_archive_write();
+         NSSet *saved = chunks(dir);
+         check_archives(dev, dir, saved);
+         require(finewine_shader_activity.started == finewine_shader_activity.finished &&
+                 finewine_shader_activity.finished == (cold ? count : 0), "unexpected burst compile count");
+         if (cold) {
+            require(atomic_load(&progress), "no checkpoint during sustained compilation");
+            size_t bytes = 0;
+            for (NSString *name in saved) {
+               NSString *path = [dir stringByAppendingPathComponent:name];
+               ssize_t n = getxattr(path.fileSystemRepresentation, "org.finewine.kk-pipelines.v1", NULL, 0, 0,
+                                    XATTR_NOFOLLOW);
+               require(n > 0 && !(n % sizeof(uint64_t)), "missing burst checkpoint index");
+               bytes += n;
+            }
+            require(bytes == count * sizeof(uint64_t), "burst checkpoint key count mismatch");
+         } else {
+            require([previous isEqualToSet:saved], "burst replay wrote more chunks");
+         }
       } else if (seed || replay || mixed || stale) {
          require(seed ? previous.count == 0 : previous.count > 0, "unexpected initial dedup archive state");
          /* Changed MSL keeps the same function name. Dispatch each state so a false

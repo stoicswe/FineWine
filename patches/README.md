@@ -1976,6 +1976,10 @@ user's decision). See [37-kosmickrisp-and-vkd3d-proton.md](../docs/project-infor
 | `0055` | reuse recently released shader objects in the device pipeline cache | FineWine |
 | `0056` | reuse Metal libraries, keep variant hits independent of builds, count only compiler calls | FineWine |
 | `0057` | pack each linked shader stage once and size cache records without inflating MSL | FineWine |
+| `0058` | retain compatible Mesa disk shaders across driver rebuilds | FineWine |
+| `0059` | shorten background archive drains and retry as captures accumulate | FineWine |
+| `0060` | skip redundant queue waits when shader workers enable the same atomic64 classes | FineWine |
+| `0061` | keep spatial MetalFX from recording the same unindexed pipelines at each launch | FineWine |
 
 - `0001-kk-transform-feedback.patch`: VK_EXT_transform_feedback, which vkd3d-proton will not
   create a device without ("Lacking support for transform feedback") and Direct3D stream
@@ -2407,17 +2411,17 @@ Each patch says how it was checked; all four are FineWine's own.
   and inactive memory. This is an advertised budget, not a cap on total process memory.
 - `0050`: in addition to 0036's idle writes, pending builds trigger a checkpoint after 64
   build calls or the flush interval. New builds wait while admitted builds drain and Metal
-  writes the chunk. A three-second drain timeout lets compilation resume. The trigger is not
-  a byte limit. Keep the prefix's pipeline archive enabled to reuse completed work on restart.
+  writes the chunk. See 0059 for the drain timeouts. The trigger counts calls, not bytes.
+  Keep the prefix's pipeline archive enabled to reuse completed work on restart.
 - `0051`: the Metal queue requests presentation only after the drawable blit completes,
   in submission order even when completion callbacks run out of order. Failed blits are
   discarded. FIFO pacing and immediate presentation remain separate. Exercise both with
   `tests/runtime/vulkan-upscale.c` and `MESA_VK_WSI_PRESENT_MODE=fifo` or `immediate`.
 - `0052`: `FW_KK_PIPELINE_ARCHIVE_MAX_MB` sets a per-directory budget in MiB (32768 by
   default, 0 for unlimited). The oldest completed chunks go first, both at startup and
-  after publishing. `FW_KK_PIPELINE_ARCHIVE_MAX_FILES` no longer applies. After a drain
-  timeout the next forced attempt waits 30 seconds, but a naturally idle checkpoint can
-  run sooner. See `tests/kosmickrisp/pipeline-archive.m`.
+  after publishing. `FW_KK_PIPELINE_ARCHIVE_MAX_FILES` no longer applies. A drain timeout
+  starts a 30-second cooldown. Idle checkpoints and, with 0059, another full batch of
+  captures can retry sooner. See `tests/kosmickrisp/pipeline-archive.m`.
 - `0053`: `MESA_SHADER_CACHE_MAX_SIZE=unlimited` disables size eviction. Numeric zero
   retains Mesa's 1 GiB fallback. The app offers unlimited only with both 0052 and 0053
   (`shaderCacheLimits` in the `vulkan-kosmickrisp` entry of `runtime.json`).
@@ -2447,6 +2451,25 @@ Each patch says how it was checked; all four are FineWine's own.
   `finewine-kk-v1` for incompatible changes outside those inputs. Debug logs and
   `FW_KK_COMPILE_STATS=1` show the ABI and final key. Run `tests/kosmickrisp/disk-cache.sh
   <shader-activity> <driver> [compatible rebuild]` to check first-use hits in fresh processes.
+- `0059`: background checkpoints initially allow 2 ms for active builds to finish. After a
+  deferral the budget rises to 8 ms at 128 pending captures and 32 ms at 192 or more.
+  Release and exit still allow 3 seconds. These budgets do not include Metal serialization,
+  which must never overlap capture. Prepare the directory before closing admission and
+  snapshot the keys before reopening it, so writing the index cannot stall new builds or
+  pick up the next batch. In `tests/kosmickrisp/pipeline-archive.m`, `gate` and `batch`
+  hold a build through a checkpoint; run `burst` and `recover` twice each in separate
+  fresh directories with limit `0` to check sustained compilation, failed staging, exit
+  and cross-process replay. The admission probe measures a synthetic wait, not frame time.
+- `0060`: recheck the atomic64 class mask under the submission mutex. Two workers missing
+  the same class now wait for the queue once between them. New classes still require a
+  drain. `tests/kosmickrisp/atomic64-lock.c` forces two misses and counts waits with a
+  CPU stub; it does not measure GPU latency.
+- `0061`: MetalFX spatial scaling takes a compiler but no archive lookup options. Reuse a
+  non-recording compiler for spatial scalers so they do not add duplicate unindexed chunks.
+  If creation fails, use the original compiler under the archive gate. Temporal scaling,
+  interpolation and game pipelines are unchanged. Run `tests/kosmickrisp/spatial-archive.sh
+  <runtime> <x64 d3d12-clear.exe>` on a display that triggers upscaling. It checks the
+  backend and scaling logs and compares the cold and warm archives.
 
 ## `vkd3d-proton/` — Direct3D 12 on KosmicKrisp
 
