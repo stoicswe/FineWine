@@ -49,7 +49,7 @@ directory. Details and authorship: [Licence and provenance](#licence-and-provena
 | `x64/stage2-dwproton` | 41 (`misc` 4, `em-backports` 17, `ace-core` 20) | same | same | Patcher, x64 |
 | `x64/moltenvk` | 7 + 1 SPIRV-Cross | MoltenVK v1.4.2 | `scripts/build-moltenvk.sh` | Patcher (x64 and ARM payloads) and FineWine |
 | `ARM` | 17 (`stage1-macos` 7, `stage2-dwproton/ace-core` 6, `misc` 4) + `winemac-shim/fwalpha.m` | Wine 11.21 | `scripts/build-wine-arm.sh apply` | Patcher, ARM; also the base of FineWine's runtime |
-| `runtime` | 160 | Wine 12.0-rc1, after `ARM` | `scripts/build-finewine-runtime.sh apply` | FineWine |
+| `runtime` | 179 | Wine 12.0-rc1, after `ARM` | `scripts/build-finewine-runtime.sh apply` | FineWine |
 | `fex` | 23 | FEX-2612 | `scripts/build-fex.sh` | FineWine |
 | `dxmt` | 21 + meson cross file | DXMT (`DXMT_COMMIT`) | `scripts/build-dxmt.sh` | FineWine |
 | `dxvk` | 3 | DXVK 1.10.3 from CrossOver's source archive | `scripts/build-dxvk.sh` | FineWine |
@@ -541,6 +541,7 @@ Doc numbers below refer to [`docs/project-information/`](../docs/project-informa
 | `0178` | msync: try a mapped first event before reading the clock for a relative WaitAny | FineWine |
 | `0179` | ntdll: skip repeated resets of the idle absolute threadpool timer | FineWine |
 | `0180` | winemac, server: confine the pointer to the focused game and restore its lock on click | FineWine |
+| `0181` | winemac: size a full-screen Space independently of the desktop menu bar | FineWine |
 
 Not in the folder: `0089` (never used), `0104` and `0125` (dropped, upstream in Wine 12).
 
@@ -1414,6 +1415,10 @@ input-method ones:
   the Mac's actual confinement and can restore the game's own clip after switching away, unless
   the game released or replaced it. A free, visible cursor stays free. Test:
   `tests/winemac/run-fullscreen-cursor.sh`.
+- `0181-winemac-use-the-full-screen-space-height.patch`: on a display with a camera housing,
+  the desktop menu bar can be taller than the area above a full-screen Space. Use the same
+  inset whether the bar is visible or hidden so the picture reaches the right and bottom
+  edges. `tests/runtime/fullscreen.c` checks the window against the advertised screen.
 
 Dropped in the move to Wine 12.0-rc1 because upstream has them (doc 54): `0104` (msi: x64 custom
 actions in an x64/ARM64EC custom action server on ARM64; upstream a1e2ee08) and `0125` (win32u:
