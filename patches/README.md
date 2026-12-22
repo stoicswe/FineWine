@@ -534,6 +534,8 @@ Doc numbers below refer to [`docs/project-information/`](../docs/project-informa
 | `0171` | winemac: publish the initial display mode atomically so a cold start cannot halve the Retina work area | FineWine |
 | `0172` | win32u, winemac: keep a full-screen game's hidden or confined pointer off the Dock | FineWine |
 | `0173` | winemac: keep the compact shader overlay off cache-only and short bursts | FineWine |
+| `0174` | ntdll: acquire an idle SRW lock with one CAS and wake only armed thread-alert waiters | FineWine |
+| `0175` | msync: skip the relative timeout clock read on an already mapped, ready event | FineWine |
 
 Not in the folder: `0089` (never used), `0104` and `0125` (dropped, upstream in Wine 12).
 
@@ -1315,7 +1317,9 @@ input-method ones:
   successive lines for the same PID and thread. `user_us` and `system_us` include all work on
   that thread, not just waits. `ready`, `poll_miss` and `retry` cover non-alertable single waits.
   `direct_wait` and `multi_wait` count kernel wait calls, not time asleep; `alert_wait` counts
-  thread alert waits. `register` and `notify` count multi-wait registration and signal attempts.
+  thread alert waits, including polls. Since 0174, `alert_park` and `alert_wake` count calls to
+  the thread-alert wait and wake backends, not successful sleeps or threads woken. `register`
+  and `notify` count multi-wait registration and signal attempts.
   Leave diagnostics off for timings. Run `tests/runtime/bench.c` as a Windows program with
   `sync-detail` to compare wall time per operation and process CPU time (rounded to OS ticks).
 - `0162-conhost-use-normal-console-columns.patch`: PowerShell and other console windows no
@@ -1371,6 +1375,15 @@ input-method ones:
 - `0173-winemac-keep-compact-shader-overlay-off-cache-hits.patch`: Compact samples a burst
   for one tick before doing window work and ignores pipeline-only traffic. Detailed still
   reports the pipeline counters and cache hits. Test: `tests/runtime/shader-overlay-driver.m`.
+- `0174-ntdll-keep-idle-srw-and-early-alerts-in-user-space.patch`: an exclusive SRW acquire
+  can claim an idle lock in one compare/exchange. The last reader wakes a writer only if one
+  registered. Thread alerts coalesce in a pending bit; only a thread that armed its wait needs
+  a wake. A zero-time poll leaves an outer wait armed. Tests: `tests/runtime/msync.c` and
+  `python3 tests/test-thread-alerts.py <patched-wine-tree>`.
+- `0175-msync-skip-clock-reads-for-ready-events.patch`: a non-alertable single wait with a
+  relative timeout tries an already mapped event before reading the clock. A cold mapping or
+  a mutex or semaphore acquisition still starts the timer first. Retries share one deadline.
+  See `tests/runtime/bench.c` (`sync-detail`) and [the measurements](../docs/project-information/62-sync-and-shader-hot-paths.md).
 
 Dropped in the move to Wine 12.0-rc1 because upstream has them (doc 54): `0104` (msi: x64 custom
 actions in an x64/ARM64EC custom action server on ARM64; upstream a1e2ee08) and `0125` (win32u:
@@ -1564,6 +1577,9 @@ order (two patches share the number `0009`). The DLLs are built for ARM64EC with
 | `0019` | the shared overlay header has the pipeline counters | FineWine |
 | `0020` | count Metal views per window (white screen on swap chain recreation) | contributed (pull request 144, issue 82) |
 | `0021` | unified-memory VRAM budget without double-counting, reacting to macOS memory pressure | FineWine |
+| `0022` | keep a per-prefix Metal pipeline archive with a byte budget | FineWine |
+| `0023` | opt in to concurrent Metal compilation and report archive hits to the detailed overlay | FineWine |
+| `0024` | borrow shader variant keys for the duration of a SQLite operation | FineWine |
 
 - `0001-dxgi-hand-direct3d-12-swap-chains-to-wine-s-dxgi.patch` is the DXMT half of runtime
   patch 0007: DXMT's DXGI forwards swap chain creation for a Direct3D 12 command queue to
@@ -1685,6 +1701,11 @@ order (two patches share the number `0009`). The DLLs are built for ARM64EC with
   when the per-prefix archive is disabled. With the archive enabled, report compute, render
   and mesh pipeline hits to the detailed overlay. Cache hits alone do not show the compact
   overlay (runtime 0173). The byte budget from 0022 still applies.
+- `0024-winemetal-borrow-shader-cache-keys.patch`: pass each shader variant key directly to
+  SQLite instead of wrapping it in `NSData`. Reset the statement once and clear the borrowed
+  bindings before releasing the mapped bytes. A hit still owns a copy of the result after the
+  reader unlocks. No cache format or locking change. Test: `tests/dxmt/run-shader-cache.sh`
+  with a patched DXMT tree; append `--bench` to time warm hits without instrumentation.
 - `build-arm64ec-finewine.txt` is the meson cross file `scripts/build-dxmt.sh` builds DXMT with.
   It is DXMT's own ARM64EC cross file plus one linker flag (see the comment in the file).
 
@@ -1901,6 +1922,7 @@ user's decision). See [37-kosmickrisp-and-vkd3d-proton.md](../docs/project-infor
 | `0054` | avoid recording Metal pipelines served by an indexed archive | FineWine |
 | `0055` | reuse recently released shader objects in the device pipeline cache | FineWine |
 | `0056` | reuse Metal libraries, keep variant hits independent of builds, count only compiler calls | FineWine |
+| `0057` | pack each linked shader stage once and size cache records without inflating MSL | FineWine |
 
 - `0001-kk-transform-feedback.patch`: VK_EXT_transform_feedback, which vkd3d-proton will not
   create a device without ("Lacking support for transform feedback") and Direct3D stream
@@ -2360,6 +2382,11 @@ Each patch says how it was checked; all four are FineWine's own.
   hits no longer count as compiler calls. `FW_KK_COMPILE_STATS=1` also separates library
   reuse, archive hits and checkpoint waits. No changes to the disk format or to the safety
   gate around Metal serialization. See `tests/kosmickrisp/pipeline-archive.m`.
+- `0057-kk-pack-linked-msl-once.patch`: move linked stages' MSL to the vertex shader for
+  compilation, then pack each source once and copy the result to the retained stages. A size
+  query uses the original byte length; a cache write still emits the original text. Stages
+  retain independent lifetimes. `FW_KK_PACK_MSL=0` still keeps plain text. Tests:
+  `tests/kosmickrisp/msl-packing.c` and `tests/moltenvk/shader-activity.c` (`kk stress`).
 
 ## `vkd3d-proton/` — Direct3D 12 on KosmicKrisp
 

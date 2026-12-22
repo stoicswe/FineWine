@@ -680,6 +680,183 @@ static void test_address_waits(void)
     require(VirtualFree(pages, 0, MEM_RELEASE), "free address wait pages");
 }
 
+struct srw_race
+{
+    SRWLOCK lock;
+    HANDLE ready, leave;
+    LONG owners; /* Independent check: -1 for a writer, otherwise the reader count. */
+    BOOL check_owners;
+    DWORD value, inverse;
+};
+
+static DWORD WINAPI srw_writer(void *arg)
+{
+    struct srw_race *race = arg;
+    unsigned i;
+
+    expect("SRW owner excludes a writer", TryAcquireSRWLockExclusive(&race->lock), FALSE);
+    signal_event(race->ready);
+    for (i = 0; i < ROUNDS; ++i)
+    {
+        AcquireSRWLockExclusive(&race->lock);
+        if (race->check_owners)
+            expect("SRW writer is the only owner", InterlockedExchange(&race->owners, -1), 0);
+        ++race->value;
+        race->inverse = ~race->value;
+        if (race->check_owners) InterlockedExchange(&race->owners, 0);
+        ReleaseSRWLockExclusive(&race->lock);
+    }
+    return 0;
+}
+
+static DWORD WINAPI srw_reader(void *arg)
+{
+    struct srw_race *race = arg;
+    unsigned i;
+
+    expect("SRW writer excludes readers", TryAcquireSRWLockShared(&race->lock), FALSE);
+    signal_event(race->ready);
+    for (i = 0; i < ROUNDS; ++i)
+    {
+        AcquireSRWLockShared(&race->lock);
+        if (race->check_owners)
+            require(InterlockedIncrement(&race->owners) > 0, "SRW reader excludes writers");
+        expect("SRW reader sees a consistent pair", race->inverse, ~race->value);
+        if (race->check_owners) InterlockedDecrement(&race->owners);
+        ReleaseSRWLockShared(&race->lock);
+    }
+    return 0;
+}
+
+static DWORD WINAPI srw_second_reader(void *arg)
+{
+    struct srw_race *race = arg;
+
+    AcquireSRWLockShared(&race->lock);
+    expect("two simultaneous SRW readers", InterlockedIncrement(&race->owners), 2);
+    signal_event(race->ready);
+    wait_for("release second SRW reader", race->leave);
+    expect("second reader leaves first", InterlockedDecrement(&race->owners), 1);
+    ReleaseSRWLockShared(&race->lock);
+    return 0;
+}
+
+static void test_srw_locks(void)
+{
+    enum { WRITERS = 2, READERS = 2 };
+    struct srw_race race = {.lock = SRWLOCK_INIT, .ready = event(NULL, FALSE, FALSE),
+                            .leave = event(NULL, FALSE, FALSE)};
+    HANDLE threads[WRITERS + READERS];
+    unsigned pass, i;
+
+    /* Run once with the ownership checker and once without its extra barriers. */
+    for (pass = 0; pass < 2; ++pass)
+    {
+        race.check_owners = !pass;
+        AcquireSRWLockExclusive(&race.lock);
+        race.owners = -1;
+        for (i = 0; i < ARRAYSIZE(threads); ++i)
+        {
+            threads[i] = start(i < READERS ? srw_reader : srw_writer, &race);
+            wait_for("SRW waiter readiness", race.ready);
+        }
+        give_waiter_a_turn();
+        race.inverse = ~race.value;
+        race.owners = 0;
+        ReleaseSRWLockExclusive(&race.lock);
+        for (i = 0; i < ARRAYSIZE(threads); ++i) join("SRW waiter after writer release", threads[i]);
+        expect("SRW writers completed", race.value, (pass + 1) * WRITERS * ROUNDS);
+    }
+
+    /* Admit both readers before starting a writer. Only the last reader
+     * may let the waiting writer enter. */
+    race.check_owners = TRUE;
+    AcquireSRWLockShared(&race.lock);
+    InterlockedIncrement(&race.owners);
+    threads[1] = start(srw_second_reader, &race);
+    wait_for("second SRW reader entered", race.ready);
+    threads[0] = start(srw_writer, &race);
+    wait_for("SRW writer behind readers", race.ready);
+    signal_event(race.leave);
+    join("second SRW reader left", threads[1]);
+    expect("remaining SRW reader excludes writer", WaitForSingleObject(threads[0], 1), WAIT_TIMEOUT);
+    expect("SRW shared owner sees every increment", race.value, 2 * WRITERS * ROUNDS);
+    InterlockedDecrement(&race.owners);
+    ReleaseSRWLockShared(&race.lock);
+    join("SRW writer after last reader release", threads[0]);
+    expect("SRW final writer completed", race.value, (2 * WRITERS + 1) * ROUNDS);
+    CloseHandle(race.leave);
+    CloseHandle(race.ready);
+}
+
+struct thread_alert
+{
+    LONG (WINAPI *send)(HANDLE);
+    HANDLE target, request, sent;
+};
+
+static DWORD WINAPI alert_sender(void *arg)
+{
+    struct thread_alert *a = arg;
+    unsigned i;
+
+    for (i = 0; i < ROUNDS; ++i)
+    {
+        wait_for("thread alert request", a->request);
+        if (i & 1) give_waiter_a_turn();
+        expect("send thread alert", a->send(a->target), 0);
+        signal_event(a->sent);
+    }
+    return 0;
+}
+
+static void test_thread_alerts(void)
+{
+    enum { alerted = 0x101 }; /* STATUS_ALERTED */
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    LONG (WINAPI *wait_alert)(const void *, const LARGE_INTEGER *);
+    struct thread_alert a;
+    LARGE_INTEGER zero = {0}, limit;
+    HANDLE sender;
+    unsigned i;
+
+    a.send = (LONG (WINAPI *)(HANDLE))GetProcAddress(ntdll, "NtAlertThreadByThreadId");
+    wait_alert = (LONG (WINAPI *)(const void *, const LARGE_INTEGER *))GetProcAddress(ntdll, "NtWaitForAlertByThreadId");
+    require(a.send && wait_alert, "resolve thread alerts");
+    a.target = (HANDLE)(ULONG_PTR)GetCurrentThreadId();
+    a.request = event(NULL, FALSE, FALSE);
+    a.sent = event(NULL, FALSE, FALSE);
+    sender = start(alert_sender, &a);
+
+    /* Clear any earlier spurious address wake. Two early alerts are one notification. */
+    wait_alert(NULL, &zero);
+    expect("early alert", a.send(a.target), 0);
+    expect("duplicate early alert", a.send(a.target), 0);
+    expect("consume pending alert", wait_alert(NULL, NULL), alerted);
+    expect("alerts coalesce", wait_alert(NULL, &zero), WAIT_TIMEOUT);
+    limit.QuadPart = -10000;
+    expect("arm then time out", wait_alert(NULL, &limit), WAIT_TIMEOUT);
+    for (i = 0; i < ROUNDS; ++i)
+    {
+        LONG status;
+
+        /* A short deadline may win the race; then the notification must
+         * still be waiting once the sender has finished. */
+        limit.QuadPart = -10000LL * (i % 4 == 1 ? 1 : DEADLINE);
+        signal_event(a.request);
+        status = wait_alert(NULL, &limit);
+        wait_for("thread alert delivered", a.sent);
+        if (status == WAIT_TIMEOUT && i % 4 == 1)
+            expect("late alert survives timeout", wait_alert(NULL, &zero), alerted);
+        else
+            expect("receive thread alert", status, alerted);
+        expect("alert consumed once", wait_alert(NULL, &zero), WAIT_TIMEOUT);
+    }
+    join("thread alert sender", sender);
+    CloseHandle(a.request);
+    CloseHandle(a.sent);
+}
+
 static DWORD WINAPI watchdog(void *arg)
 {
     (void)arg;
@@ -712,6 +889,8 @@ int main(int argc, char **argv)
     test_semaphore_limit();
     test_mixed_semaphore_waiters();
     test_address_waits();
+    test_srw_locks();
+    test_thread_alerts();
     puts("msync: ok");
     return 0;
 }

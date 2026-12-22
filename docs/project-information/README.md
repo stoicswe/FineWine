@@ -111,6 +111,7 @@ Written before the fix existed. Several claims were later corrected; [13](13-wor
 | [59](59-signing-and-notarization.md) | Developer ID signing of the whole bundle with the hardened runtime, notarization, CI secrets. | 🔄 Uncommitted; signing checked with an Apple Development certificate, notarization untested. |
 | [60](60-about-and-licences.md) | Settings › About: build details, runtime components, and the licences of FineWine and every upstream, bundled offline. | 🔄 Uncommitted; unit-tested, not yet looked at on screen. |
 | [61](61-steam-bridge-exit-thunks.md) | Issue 167: missing ARM64EC exit thunks in the Steam bridge and nine Wine modules when loading Microsoft's Visual C++ libraries. | ✅ Merged in #173. Import lists checked and x64 mixed-runtime probe passed in a fresh prefix. |
+| [62](62-sync-and-shader-hot-paths.md) | User-space SRW and thread-alert paths, timed event waits, and shader cache CPU costs. | 🔄 Tested on Apple Silicon with isolated runtimes and native shader probes; no game frame-time measurements. |
 
 ## Reference
 

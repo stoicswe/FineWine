@@ -266,6 +266,48 @@ static void sync_address_mismatches(wait_on_address_fn wait_on_address, unsigned
         sync_check(wait_on_address(&value, &compare, sizeof(compare), 0), "WaitOnAddress mismatch");
 }
 
+/* Measure the two halves of the address-wait machinery separately: SRW locks
+ * on idle memory, then the alert delivered before a thread can go to sleep. */
+static void sync_fast_paths(void)
+{
+    typedef LONG (WINAPI *alert_fn)(HANDLE);
+    typedef LONG (WINAPI *wait_alert_fn)(const void *, const LARGE_INTEGER *);
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    alert_fn alert = (alert_fn)GetProcAddress(ntdll, "NtAlertThreadByThreadId");
+    wait_alert_fn wait_alert = (wait_alert_fn)GetProcAddress(ntdll, "NtWaitForAlertByThreadId");
+    HANDLE self = (HANDLE)(ULONG_PTR)GetCurrentThreadId();
+    LARGE_INTEGER zero = {0};
+    SRWLOCK lock = SRWLOCK_INIT;
+    struct sync_stamp start;
+
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        unsigned count = pass ? SYNC_OPS : SYNC_WARMUP;
+        start = sync_start();
+        for (unsigned i = 0; i < count; ++i) {
+            AcquireSRWLockExclusive(&lock);
+            ReleaseSRWLockExclusive(&lock);
+        }
+        if (pass) sync_report("SRW exclusive pair", start, count);
+        start = sync_start();
+        for (unsigned i = 0; i < count; ++i) {
+            AcquireSRWLockShared(&lock);
+            ReleaseSRWLockShared(&lock);
+        }
+        if (pass) sync_report("SRW shared pair", start, count);
+        if (!alert || !wait_alert) continue;
+        start = sync_start();
+        for (unsigned i = 0; i < count; ++i) {
+            sync_check_wait(alert(self), 0, "NtAlertThreadByThreadId");
+            sync_check_wait(wait_alert(NULL, &zero), 0x101 /* STATUS_ALERTED */, "pending alert");
+        }
+        if (pass) sync_report("thread alert + consume (0 ms)", start, count);
+        start = sync_start();
+        for (unsigned i = 0; i < count; ++i)
+            sync_check_wait(wait_alert(NULL, &zero), WAIT_TIMEOUT, "empty alert poll");
+        if (pass) sync_report("thread alert poll (0 ms)", start, count);
+    }
+}
+
 struct sync_mutex_worker { HANDLE mutex, ready, go, done; };
 
 THREAD_FN(sync_mutex_worker)
@@ -375,11 +417,22 @@ static void bench_sync_detail(void)
     for (unsigned i = 0; i < SYNC_OPS; ++i) sync_check(SetEvent(event), "SetEvent");
     sync_report("SetEvent (already signaled)", start, SYNC_OPS);
     sync_wait(event, 0);
+
+    /* A relative timeout should not require a clock read on a ready object. */
+    HANDLE ready = CreateEventW(NULL, TRUE, TRUE, NULL);
+    sync_check(ready != NULL, "CreateEventW ready");
+    for (unsigned i = 0; i < SYNC_WARMUP; ++i) sync_wait(ready, SYNC_TIMEOUT_MS);
+    start = sync_start();
+    for (unsigned i = 0; i < SYNC_OPS; ++i) sync_wait(ready, SYNC_TIMEOUT_MS);
+    sync_report("ready event wait (finite)", start, SYNC_OPS);
+    sync_check(CloseHandle(ready), "CloseHandle ready");
+
     sync_address_mismatches(wait_on_address, SYNC_WARMUP);
     start = sync_start();
     sync_address_mismatches(wait_on_address, SYNC_OPS);
     sync_report("WaitOnAddress mismatch", start, SYNC_OPS);
 
+    sync_fast_paths();
     sync_parallel_mutexes(mutexes, 1, "4 mutex pairs (nearby handles)");
     sync_parallel_mutexes(mutexes, HANDLE_STRIDE, "4 mutex pairs (spaced handles)");
 

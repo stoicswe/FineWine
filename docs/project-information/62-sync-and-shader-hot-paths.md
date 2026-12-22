@@ -1,0 +1,123 @@
+# 62. Synchronization and shader hot paths
+
+> **Status (2026-12-22):** Tested locally on Apple Silicon, Darwin 27.2.0.
+> These are CPU microbenchmarks and targeted runtime tests, not measurements of
+> game frame times. The tests used isolated runtimes and new prefixes.
+
+## What stays in user space
+
+The existing MSync path already pins a cached handle, checks access and tries to
+acquire the object in shared memory. On a miss it registers a waiter, checks the
+state again, then uses a compare-and-wait operation on macOS. Replacing that
+backend would not remove a wait from the uncontended case. The changes below
+remove work that was still happening *before* blocking.
+
+- **Runtime 0174, SRW locks.** One compare/exchange claims an idle exclusive lock.
+  It must match the entire zero word so it cannot skip a registered writer. Both
+  readers and writers avoid a no-op compare/exchange before waiting. The last
+  reader skips the wake if there are no registered writers. An exclusive release
+  with no queued writers still wakes readers, who do not register in that field.
+- **Runtime 0174, thread alerts.** An early notification sets `PENDING` without a
+  wake. Repeated notifications coalesce. A blocking waiter changes `IDLE` to
+  `ARMED`; the sender calls the wake backend only when replacing `ARMED`. The
+  backend compares the word with `ARMED` before sleeping, so an intervening
+  notification prevents sleep. A poll consumes only `PENDING`. A timeout clears
+  only `ARMED`, preserving any racing notification. After interruption the waiter
+  checks again, including when a nested wait consumed the notification first.
+- **Runtime 0175, relative timeouts.** A non-alertable single wait can probe an
+  already mapped event once before reading the clock. On a miss, its relative
+  budget begins after that bounded probe. A cold mapping or a retrying mutex or
+  semaphore acquisition gets a deadline first. Retries never restart the timer.
+  Absolute deadlines, handle pins, access checks, object memory ordering, APCs,
+  WaitAny and WaitAll retain their previous paths or semantics.
+
+Cold lookups and page mappings can still involve the server. Contended waits can
+still enter the kernel. A zero alert-backend count says nothing about other Wine
+or emulator transitions.
+
+## Runtime measurements
+
+The baseline was Wine `42c95e676ec8d00245af5839d39ba330dc6576d0` with the
+configured ARM and runtime patches through 0173. The candidate adds 0174 and
+0175. The comparison rebuilt the affected Windows and Unix ntdll modules using
+the same existing build inputs. Replaying all 187 configured patches on the
+pinned Wine tree reproduced all four changed source files byte for byte.
+
+Medians in **ns per named operation** from 12 pairs of `sync-detail` runs,
+alternating which build ran first. MSync was on, `FINEWINE_SYNC_STATS` unset.
+Each single-thread case used 512 warm-ups and 500,000 measured operations.
+
+| Operation | ARM64 before | ARM64 after | x64/FEX before | x64/FEX after |
+|---|---:|---:|---:|---:|
+| SRW exclusive acquire + release | 7.15 | 6.00 | 13.95 | 13.70 |
+| SRW shared acquire + release | 5.95 | 3.95 | 13.70 | 11.70 |
+| Self-alert + zero-time consume | 131.65 | 24.35 | 3691.60 | 3600.05 |
+| Empty thread-alert poll | 28.45 | 16.40 | 1795.40 | 1792.20 |
+| Ready manual event, 5 s timeout | 31.15 | 15.10 | 35.80 | 20.60 |
+| Unsignaled event, zero timeout | 15.25 | 15.10 | 21.15 | 20.50 |
+| Mutex wait + release | 30.60 | 30.55 | 40.80 | 40.35 |
+| Semaphore wait + release | 31.00 | 30.70 | 41.50 | 40.70 |
+| Auto event set + consume | 31.00 | 30.80 | 41.15 | 40.90 |
+| Auto event round trip, 5,000 per run | 4998.15 | 5471.40 | 6189.25 | 6195.85 |
+
+The finite ready-event case was faster in all 12 pairs on both architectures.
+In a separate diagnostic run, the main thread on ARM64 and x64 reported
+`alert_wait=1001024 alert_park=0 alert_wake=0`. The high x64 cost of direct
+`Nt*` calls remains; the experiment does not identify its cause.
+
+**No consistent improvement in cross-thread handoff.** For a follow-up, a
+benchmark copy used 50,000 round trips and reduced the unrelated operation and
+worker counts to 512. Across 16 alternating pairs the ARM64 medians were
+5613.9 and 5775.3 ns (candidate faster in 9 pairs); x64 medians were 5941.8 and
+5961.4 ns (faster in 7). A separate experiment inlining the no-waiter release
+check improved some event timings but produced worse x64 parallel-mutex results.
+It is not in the patches.
+
+## Shader work
+
+**KosmicKrisp 0057.** The vertex shader takes ownership of the linked stages'
+Metal Shading Language source during pipeline compilation. After compilation,
+the driver packs each source once and copies the result to stages that must
+survive independently. A size query uses the original length, including the
+terminator. Actual writes still emit plain source in the existing format.
+`FW_KK_PACK_MSL=0` keeps uncompressed text.
+
+In five native ARM64 trials of 200 synthetic pairs (16 KiB vertex, 128 KiB
+fragment), gathering and packing took a median **83.2 → 42.1 ms**. Compression
+calls fell from 600 to 400. The driver's size-only pass took **23.3 → under
+0.02 ms**. This excludes Metal compilation. The CPU fixture checks the number
+of actual compression and inflation calls, a separately constructed fragment
+record, short buffers, and serialization after freeing the linked vertex shader.
+The native `kk stress` run exercised 8,000 requests and 540 specializations.
+
+**DXMT 0024.** The native cache bridge borrows the caller's key rather than
+allocating an `NSData` wrapper. It resets the statement once, clears SQLite's
+bindings before releasing the mapped value, and still copies a hit for use
+after the reader unlocks. Ten interleaved runs per build, each with 100,000 warm
+4 KiB hits, gave **1931 → 1901 ns/hit**. The ranges overlap. This is evidence of
+less bookkeeping, not a reliable end-to-end speedup.
+
+## Rechecking
+
+- Compile `tests/runtime/bench.c` with `-O2` for each Windows target. Run the same
+  executable with `sync-detail` under each runtime in separate prefixes with
+  `WINEMSYNC=1` and `WINEDEBUG=-all`. Run `FINEWINE_SYNC_STATS=1` separately;
+  `alert_park` and `alert_wake` count calls, not time asleep or successful wakes.
+- Build `tests/runtime/msync.c` with `-O2 -Wall -Werror`. ARM64, x64 and i386 each
+  passed on the baseline and candidate with MSync enabled and on the candidate
+  with `WINEMSYNC` unset. Eight additional diagnostic runs per architecture passed.
+- From the repository root, run `python3 tests/test-thread-alerts.py <patched-wine-tree>`
+  and `python3 tests/test-msync-waitall.py <patched-wine-tree>`. The first compiles
+  the real alert branches with controlled interruptions; the second exercises
+  rollback and wakeup races. The nested-consumption case rejected an earlier
+  implementation that reported the same alert twice.
+- Run `tests/dxmt/run-shader-cache.sh <patched-dxmt-tree>`; append `--bench` only
+  for timings. The instrumented test rejected a scratch variant that released
+  the mapped bytes while SQLite still held a binding.
+- Build `tests/kosmickrisp/msl-packing.c` with the compiler flags and objects in
+  its header. Run with `FW_KK_PACK_MSL=1` and `0`. Both passed under ASan and
+  UBSan. A scratch variant that inflated source during sizing failed the test.
+  `tests/moltenvk/shader-activity.c` exercises the native driver (`kk`, `kk stress`).
+
+The full application build, full runtime suite, Linux backend and live game
+workloads were not tested in this comparison.
