@@ -19,7 +19,7 @@ before and during a burst's fade, a long compile and a completed one-off.
 Generated-by: LLM
 
 diff --git a/dlls/winemac.drv/cocoa_shaderoverlay.m b/dlls/winemac.drv/cocoa_shaderoverlay.m
-index 737dd61..b6e90c3 100644
+index 737dd61..2d7e3df 100644
 --- a/dlls/winemac.drv/cocoa_shaderoverlay.m
 +++ b/dlls/winemac.drv/cocoa_shaderoverlay.m
 @@ -5,7 +5,7 @@
@@ -183,7 +183,7 @@ index 737dd61..b6e90c3 100644
 -                                live:(in_flight > stuck_allowance ? in_flight - stuck_allowance : 0)
 -                             waiting:(uint64_t)(queued_pos > stuck_queue_allowance ? queued_pos - stuck_queue_allowance : 0)];
 +
-+        /* FineWine (0169): creating a pipeline can be just a cache lookup. Compact
++        /* FineWine (0173): creating a pipeline can be just a cache lookup. Compact
 +         * reports Metal work, not pipeline traffic. Wait one sample for another
 +         * start or work still in flight; a completion alone cannot open a window.
 +         * Keep sampling a stream of hits quietly instead of rearming on each one. */

@@ -286,6 +286,9 @@ public struct LaunchPlanner {
                     env[Self.pipelineArchiveSizeVariable] = limits.archive.unlimited && runtime.supportsShaderCacheLimits ? "0" : finite
                 }
             }
+            if usesDXMT && settings.tuneShaderCompilation {
+                env[Self.dxmtMaximumCompilationVariable] = "1"
+            }
             if usesKosmicKrisp {
                 let mesa = limits.mesa
                 env[Self.mesaCacheVariable] = ShaderCaches.mesaDirectory(inPrefix: prefix.directory).path
@@ -450,6 +453,8 @@ public struct LaunchPlanner {
     public static let mesaCacheSizeVariable = "MESA_SHADER_CACHE_MAX_SIZE"
     /// Asks Metal for as many compiler threads as it can use, in KosmicKrisp.
     public static let maximumCompilationVariable = "FW_KK_MAX_CONCURRENT_COMPILATION"
+    /// Asks Metal for as many compiler threads as it can use, in DXMT (patch 0023).
+    public static let dxmtMaximumCompilationVariable = "FW_DXMT_MAX_CONCURRENT_COMPILATION"
     /// The folder Mesa reads its per-game settings from.
     public static let mesaSettingsFolderVariable = "DRIRC_CONFIGDIR"
 

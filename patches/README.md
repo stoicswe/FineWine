@@ -527,9 +527,13 @@ Doc numbers below refer to [`docs/project-information/`](../docs/project-informa
 | `0164` | msi: set UPGRADINGPRODUCTCODE when removing an older product | FineWine |
 | `0165` | end the Visual C++ redistributable with 0 when a newer runtime is installed (`FINEWINE_VCREDIST_STRICT=1` keeps 1638) | FineWine |
 | `0166` | ole32: `RevokeDragDrop` refuses another process's window instead of releasing its pointer (Tauri/WebView2 launchers crashed) | FineWine |
-| `0167` | winemac: publish the initial display mode atomically so a cold start cannot halve the Retina work area | FineWine |
-| `0168` | win32u, winemac: keep a full-screen game's hidden or confined pointer off the Dock | FineWine |
-| `0169` | winemac: keep the compact shader overlay off cache-only and short bursts | FineWine |
+| `0167` | ntdll: use `_longjmp` in `handle_syscall_fault` on macOS | FineWine |
+| `0168` | ntdll: reclaim anonymous `MEM_RESET` pages with `MADV_FREE_REUSABLE` on macOS | FineWine |
+| `0169` | winemac: Retina mode only when a display has Retina pixels (on 1x displays it quadrupled the pixels drawn and halved cursors; `FINEWINE_RETINA_ON_1X=1` keeps it) | FineWine |
+| `0170` | ntdll: MAP_JIT code buffers for an x64 emulator on macOS, with a per-thread write scope (paired with fex 0024; `FINEWINE_JIT=0` turns it off) | FineWine |
+| `0171` | winemac: publish the initial display mode atomically so a cold start cannot halve the Retina work area | FineWine |
+| `0172` | win32u, winemac: keep a full-screen game's hidden or confined pointer off the Dock | FineWine |
+| `0173` | winemac: keep the compact shader overlay off cache-only and short bursts | FineWine |
 
 Not in the folder: `0089` (never used), `0104` and `0125` (dropped, upstream in Wine 12).
 
@@ -1337,17 +1341,34 @@ input-method ones:
   as Windows does, instead of releasing that process's `IDropTarget` pointer. Tauri/wry apps
   with WebView2 revoke every child window, Chromium's cross-process ones included; Hawakening
   Launcher crashed in `IDropTarget_Release`. Test: `tests/runtime/revoke-foreign-drop.c`.
-- `0167-winemac-publish-the-initial-display-mode-atomically.patch`: on a cold start, one desktop
+- `0167-ntdll-use-_longjmp-in-handle_syscall_fault-on-macos.patch`: use `_longjmp` in the macOS syscall fault handler.
+- `0168-ntdll-use-madv_free_reusable-for-mem_reset-on-macos.patch`: mark anonymous pages reusable on `MEM_RESET` on macOS.
+- `0169-winemac-retina-mode-only-on-displays-with-retina-pixels.patch`: at start-up the Mac
+  driver keeps Retina mode off when no active display has more pixels than points. On a 1x
+  display (a 3440x1440 ultrawide) Retina mode told programs the screen was 6880x2880, so they
+  drew four times the pixels for the Mac to scale back down, and their cursors were shown at
+  half size (Cities: Skylines II). With a Retina display connected nothing changes.
+  `FINEWINE_RETINA_ON_1X=1` keeps the old behaviour.
+- `0170-ntdll-map-jit-code-buffers-for-an-x64-emulator-on-macos.patch`: `NtQueryVirtualMemory`
+  class `MemoryFineWineJit` lets the emulator turn its own code buffers into MAP_JIT memory and
+  open or close a write scope on the calling thread. Runtime 0003 flipped every
+  `PAGE_EXECUTE_READWRITE` host page between writable and executable on each fault. FEX writes
+  into running code buffers when it links and adds blocks, so every thread running from that
+  page faulted back (39-47% of Cities: Skylines II's main thread). A store into a converted
+  buffer made outside a scope is performed by the fault handler, so it is slower but still
+  correct. `FINEWINE_JIT_STATS=1` reports conversions and flips at exit. Test:
+  `tests/runtime/code-buffer-churn.c`.
+- `0171-winemac-publish-the-initial-display-mode-atomically.patch`: on a cold start, one desktop
   could see the other's unfinished display key and report the work area in points even though
   the monitor was in pixels. Only a complete snapshot is renamed to `Initial Display Mode`.
   Test: `tests/runtime/retina-start.c`.
-- `0168-winemac-keep-a-full-screen-games-cursor-off-the-dock.patch`: distinguish a game's
+- `0172-winemac-keep-a-full-screen-games-cursor-off-the-dock.patch`: distinguish a game's
   full-display `ClipCursor` from Wine's automatic full-screen clip. On a full-screen GPU window
   the Mac confines a hidden cursor or an explicit display-sized clip two points inside its
   display. A game's tighter clip still wins and a visible, free cursor stays free. The guard
   follows the key window and releases on focus loss or leaving full screen. Test:
   `tests/winemac/run-fullscreen-cursor.sh`.
-- `0169-winemac-keep-compact-shader-overlay-off-cache-hits.patch`: Compact samples a burst
+- `0173-winemac-keep-compact-shader-overlay-off-cache-hits.patch`: Compact samples a burst
   for one tick before doing window work and ignores pipeline-only traffic. Detailed still
   reports the pipeline counters and cache hits. Test: `tests/runtime/shader-overlay-driver.m`.
 
@@ -1394,6 +1415,7 @@ in both precision modes.
 | `0021` | check private executable mappings on an interval miss |
 | `0022` | avoid repeated faults checking writable x64 code on mixed host pages |
 | `0023` | specialize repeated x64 scalar and vector reads on mixed host pages |
+| `0024` | code buffers writable and executable at once on macOS (MAP_JIT through runtime 0170, write scopes around every code-buffer write; `FEX_JITBUFFERS=0` turns it off) |
 
 - `0001-arm64ec-read-the-teb-from-thread-specific-data-on-macos.patch` replaces FEX's ten reads
   of the TEB through x18 with the thread-specific data lookup the runtime uses.
@@ -1507,6 +1529,11 @@ in both precision modes.
   identifies an instruction, not a permission. Older components keep using signal emulation.
   `tests/runtime/code-remap.c` covers unaligned scalar and vector loads, live flags, loops,
   returning to ordinary memory, suspending a reader, changing permissions and reusing large allocations.
+- `0024`: paired with runtime 0170. Code buffers are converted to MAP_JIT memory when they are
+  allocated, and `JITWriteScope` brackets every write into one: the copy of a compiled block,
+  cached code, linking, unlinking and the unaligned-atomic backpatch. Other threads keep running
+  the buffer while one writes, without a fault. `tests/runtime/code-buffer-churn.c` (8 threads,
+  32,000 blocks) covers x64 and 32-bit, with and without `FEX_JITBUFFERS=0`.
 
 ## `dxmt/` — Direct3D 10 and 11 on Metal
 
@@ -1653,6 +1680,11 @@ order (two patches share the number `0009`). The DLLs are built for ARM64EC with
   prune oldest chunks only above `FW_DXMT_PIPELINE_ARCHIVE_MAX_MB` (32768 MiB by default,
   zero for unlimited). The number of files never triggers eviction. See
   `tests/dxmt/run-archive-budget.sh` for the byte boundary and unlimited cases.
+- `0023-winemetal-max-concurrent-compilation-and-overlay-cache-hits.patch`: with
+  `FW_DXMT_MAX_CONCURRENT_COMPILATION=1`, ask Metal to maximize concurrent compilation even
+  when the per-prefix archive is disabled. With the archive enabled, report compute, render
+  and mesh pipeline hits to the detailed overlay. Cache hits alone do not show the compact
+  overlay (runtime 0173). The byte budget from 0022 still applies.
 - `build-arm64ec-finewine.txt` is the meson cross file `scripts/build-dxmt.sh` builds DXMT with.
   It is DXMT's own ARM64EC cross file plus one linker flag (see the comment in the file).
 

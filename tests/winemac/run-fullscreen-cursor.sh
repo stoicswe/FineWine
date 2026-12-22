@@ -1,5 +1,5 @@
 #!/bin/sh
-# Test runtime patch 0168's cursor handling without moving or capturing the Mac's cursor.
+# Test runtime patch 0172's cursor handling without moving or capturing the Mac's cursor.
 # Usage: tests/winemac/run-fullscreen-cursor.sh [patched Wine tree, default build/finewine-runtime-src]
 set -eu
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"

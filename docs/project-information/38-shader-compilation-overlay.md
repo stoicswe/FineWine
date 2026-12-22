@@ -44,7 +44,7 @@ Compact / Detailed choice. The choice is app-wide (`ShaderOverlay` in FineWineCo
 default `ShaderOverlayDetail`, compact when unset).
 
 - **Compact** is the capsule described here: "Compiling shaders… N (M waiting)". With runtime
-  0169 it waits one timer tick (about 100 ms) after it first sees work. Another compile must
+  0173 it waits one timer tick (about 100 ms) after it first sees work. Another compile must
   have started, or work must still be in flight or queued. A completion alone does not open a
   window. A pipeline lookup with no Metal work neither opens the capsule nor delays its fade.
 - **Detailed** still shows activity immediately and counts whole pipelines when the layer
@@ -93,7 +93,7 @@ Wine's `win32u.so` exports; the Mac driver (`winemac.drv`) draws the overlay fro
 | Piece | Patch | What it does |
 |---|---|---|
 | Counter block and overlay | `runtime/0098` | `win32u.so` exports `finewine_shader_activity` (`include/wine/finewine_shader_activity.h`, ABI 1); `cocoa_shaderoverlay.m` shows the panel |
-| Activity and visibility | `runtime/0117`, `runtime/0169` | Whole-pipeline counters, detail settings and the Compact visibility check |
+| Activity and visibility | `runtime/0117`, `runtime/0173` | Whole-pipeline counters, detail settings and the Compact visibility check |
 | Direct3D 10/11 | `dxmt/0016` | DXBC→AIR translations, and pipeline states made on DXMT's pipeline workers |
 | Direct3D 9 | `mtld3d/0002` | MSL libraries and render pipelines, live and prewarm; the prewarm list as "waiting" |
 | Vulkan (default) | `moltenvk/0008` | libraries, function specializations, pipeline states, the pipeline cache's background replay |

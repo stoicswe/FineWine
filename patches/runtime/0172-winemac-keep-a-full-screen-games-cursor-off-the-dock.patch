@@ -90,7 +90,7 @@ index f7fcba8..a948dad 100644
      - (void) finewineWindowMinimizedWhileInactive;
      /* FineWine: FINEWINE_NATIVE_DISPLAY_MODE. See cocoa_app.m. */
 diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
-index e554f06..563386b 100644
+index e554f06..478b165 100644
 --- a/dlls/winemac.drv/cocoa_app.m
 +++ b/dlls/winemac.drv/cocoa_app.m
 @@ -305,13 +305,13 @@ void macdrv_finewine_game_window_state_changed(void)
@@ -152,7 +152,7 @@ index e554f06..563386b 100644
 +        return frame;
 +    }
 +
-+    /* FineWine (runtime patch 0168): keep an active game's cursor off the Dock, hot
++    /* FineWine (runtime patch 0172): keep an active game's cursor off the Dock, hot
 +     * corners and neighbouring displays. NULL rechecks the last request on a state
 +     * change; CGRectInfinite releases a program's clip. All geometry here is in points. */
 +    - (BOOL) finewineUpdateCursorClip:(const CGRect*)newClip
