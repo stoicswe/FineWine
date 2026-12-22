@@ -448,6 +448,36 @@ static void test_wait_any_abandonment(void)
     CloseHandle(owner.mutex);
 }
 
+static void test_wait_all_poll(void)
+{
+    HANDLE mutex = CreateMutexW(NULL, TRUE, NULL), semaphore = CreateSemaphoreW(NULL, 1, 1, NULL);
+    HANDLE automatic = event(NULL, FALSE, TRUE), gate = event(NULL, TRUE, FALSE);
+    HANDLE mixed[] = {mutex, automatic, semaphore, gate};
+    HANDLE manual[] = {gate, event(NULL, TRUE, TRUE)};
+
+    require(mutex != NULL && semaphore != NULL, "create mixed WaitAll objects");
+    expect("WaitAll first event clear", WaitForMultipleObjects(2, manual, TRUE, 0), WAIT_TIMEOUT);
+    expect("incomplete WaitAll leaves resources intact",
+           WaitForMultipleObjects(ARRAYSIZE(mixed), mixed, TRUE, 0), WAIT_TIMEOUT);
+    signal_event(gate);
+    expect("WaitAll acquires mixed objects", WaitForMultipleObjects(ARRAYSIZE(mixed), mixed, TRUE, 0),
+           WAIT_OBJECT_0);
+    expect("WaitAll consumed auto event", WaitForSingleObject(automatic, 0), WAIT_TIMEOUT);
+    expect("WaitAll consumed permit", WaitForSingleObject(semaphore, 0), WAIT_TIMEOUT);
+    require(ReleaseMutex(mutex), "release recursive WaitAll acquisition");
+    require(ReleaseMutex(mutex), "release original mutex acquisition");
+    expect_error("failed WaitAll did not add a mutex acquisition", !ReleaseMutex(mutex), ERROR_NOT_OWNER);
+    expect("manual WaitAll ready", WaitForMultipleObjects(2, manual, TRUE, 0), WAIT_OBJECT_0);
+    expect("manual WaitAll stays ready", WaitForMultipleObjects(2, manual, TRUE, 0), WAIT_OBJECT_0);
+    require(ResetEvent(manual[1]), "clear last WaitAll event");
+    expect("WaitAll last event clear", WaitForMultipleObjects(2, manual, TRUE, 0), WAIT_TIMEOUT);
+    CloseHandle(manual[1]);
+    CloseHandle(gate);
+    CloseHandle(automatic);
+    CloseHandle(semaphore);
+    CloseHandle(mutex);
+}
+
 static void test_handle_lifetime_and_access(void)
 {
     HANDLE original = event(NULL, TRUE, TRUE);
@@ -954,6 +984,7 @@ int main(int argc, char **argv)
     test_event_modes();
     test_wait_any_poll();
     test_wait_any_abandonment();
+    test_wait_all_poll();
     test_handle_lifetime_and_access();
     test_recursive_mutex();
     test_semaphore_limit();

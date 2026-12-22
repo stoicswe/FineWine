@@ -115,6 +115,62 @@ first on both builds. The test compares with the same backend's single-object
 wait and checks that each notification is delivered once. Replaying all 188
 patches from the pinned Wine source reproduced the measured `msync.c` exactly.
 
+## Zero-time WaitAll polls
+
+**Runtime 0177 vs 0176.** After all handles have been validated and pinned,
+a non-alertable zero-time WaitAll checks each slot as it looks it up. The first
+unavailable object ends the poll without consuming anything. A successful first
+pass still needs a second scan: an earlier event may have been reset while the
+thread was checking a later one. Only sets consisting entirely of manual-reset
+objects can then skip acquisition and mutex bookkeeping. Mixed sets keep the
+existing acquisition and rollback logic. Waits that need an address array use
+two local pointers for up to two objects and thread-local storage above that.
+
+Run `tests/runtime/bench.c` with `wait-all`. Each row is the median **ns per
+operation** from 12 alternating pairs, with 512 warm-ups and 500,000 checked
+operations per case. `WINEMSYNC=1`, `WINEDEBUG=-all`, diagnostics off. The
+first three cases use manual-reset events. The mixed case replaces the last
+event with a mutex and includes the cost of releasing it after every success.
+
+| Handles | Case | ARM64 0176 | ARM64 0177 | x64/FEX 0176 | x64/FEX 0177 |
+|---:|---|---:|---:|---:|---:|
+| 2 | Ready | 22.60 | 22.10 | 26.50 | 25.95 |
+| 2 | First clear | 22.35 | 21.50 | 26.30 | 25.45 |
+| 2 | Last clear | 21.80 | 22.35 | 25.70 | 26.15 |
+| 2 | Mutex + release | 38.60 | 38.75 | 46.15 | 46.05 |
+| 8 | Ready | 46.20 | 41.30 | 52.20 | 45.80 |
+| 8 | First clear | 34.75 | 32.30 | 40.20 | 36.00 |
+| 8 | Last clear | 38.70 | 37.30 | 44.40 | 42.20 |
+| 8 | Mutex + release | 62.25 | 62.25 | 71.75 | 70.50 |
+| 64 | Ready | 286.00 | 247.85 | 296.00 | 253.60 |
+| 64 | First clear | 188.00 | 162.40 | 194.35 | 168.35 |
+| 64 | Last clear | 233.90 | 216.85 | 242.30 | 221.55 |
+| 64 | Mutex + release | 303.80 | 300.45 | 317.15 | 309.90 |
+
+All three 64-event cases were faster in every pair on both architectures.
+With only two events and the last clear, polls took **0.55 ns more on ARM64
+and 0.45 ns more on x64**. The nine `wait-any` control medians changed by at
+most 1.3% in either direction. Separate diagnostics showed zero direct waits,
+multi-waits and registrations in the benchmark thread on both builds.
+
+An initial variant using the thread-local array for pairs slowed two ready
+events by 8.2% on ARM64 and 7.3% on x64. Using two local pointers removed that
+regression. A separate three-build comparison ran each of the six orders twice.
+Moving the manual-event classification to the second scan helped the two-event
+last-clear case but slowed the eight-handle mixed case versus 0176 by 1.6% on
+ARM64 and 2.1% on x64. The patch keeps classification in the first scan.
+
+The Windows regression passed on ARM64, x64 and i686 with MSync on and off
+for both builds, plus eight diagnostic runs per architecture on 0177. The
+native WaitAll fixture ran 11 cases each with infinite and zero timeouts and
+one forced event reset between probes. A scratch build skipping the recheck
+incorrectly returned success in the reset case. Replaying all 189 configured
+patches reproduced the measured `msync.c` byte for byte.
+
+The tests do not establish atomicity of mixed WaitAll under all races. The
+existing rollback can overlap a concurrent semaphore release or event reset.
+0177 does not address those interleavings or change the object memory order.
+
 ## Direct x64 calls on 0175
 
 A separate probe compared linked imports with addresses resolved once before

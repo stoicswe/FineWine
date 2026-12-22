@@ -537,6 +537,7 @@ Doc numbers below refer to [`docs/project-information/`](../docs/project-informa
 | `0174` | ntdll: acquire an idle SRW lock with one CAS and wake only armed thread-alert waiters | FineWine |
 | `0175` | msync: skip the relative timeout clock read on an already mapped, ready event | FineWine |
 | `0176` | msync: look up shared slots only as needed for non-alertable zero-time WaitAny polls | FineWine |
+| `0177` | msync: check WaitAll polls during slot lookup and skip acquisition for manual events after rechecking | FineWine |
 
 Not in the folder: `0089` (never used), `0104` and `0125` (dropped, upstream in Wine 12).
 
@@ -1390,6 +1391,12 @@ input-method ones:
   without building a retry array. It stops at the first acquisition. Alertable waits, blocking
   waits and WaitAll keep their usual paths. Run `tests/runtime/msync.c` for correctness and
   `tests/runtime/bench.c` with `wait-any` for [warm poll timings](../docs/project-information/62-sync-and-shader-hot-paths.md#zero-time-waitany-polls).
+- `0177-msync-check-waitall-polls-during-slot-lookup.patch`: a non-alertable zero-time WaitAll
+  checks readiness as it looks up each shared slot. A miss can stop the scan, but success still
+  requires a second check. Only sets made entirely of manual-reset objects skip acquisition.
+  Up to two slot pointers fit on the stack. Run `tests/runtime/msync.c` and
+  `python3 tests/test-msync-waitall.py <patched-wine-tree>` for mixed waits and rollback races.
+  See the [wait-all benchmark and trade-offs](../docs/project-information/62-sync-and-shader-hot-paths.md#zero-time-waitall-polls).
 
 Dropped in the move to Wine 12.0-rc1 because upstream has them (doc 54): `0104` (msi: x64 custom
 actions in an x64/ARM64EC custom action server on ARM64; upstream a1e2ee08) and `0125` (win32u:
