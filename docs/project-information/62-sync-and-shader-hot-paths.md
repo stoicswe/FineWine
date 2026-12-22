@@ -73,6 +73,60 @@ worker counts to 512. Across 16 alternating pairs the ARM64 medians were
 check improved some event timings but produced worse x64 parallel-mutex results.
 It is not in the patches.
 
+## Zero-time WaitAny polls
+
+**Runtime 0176 vs 0175.** A non-alertable WaitAny poll with more than one
+object cannot block or retry. After `inproc_wait` validates and pins **every**
+handle, MSync now looks up each shared slot as it tries it, in index order.
+It no longer fills a thread-local retry array or looks up slots past the first
+success. A bad later handle still fails the whole call before any signal is
+consumed. Alertable waits, nonzero timeouts and WaitAll use the original path.
+
+Run the Windows benchmark with `wait-any` instead of `sync-detail`. Each row
+uses manual-reset events, 512 warm-ups and 500,000 checked calls per run.
+The first or last event was set, or none were set (miss). Values are median
+**ns per call**, not per handle, across 12 pairs with alternating build order,
+`WINEMSYNC=1` and diagnostics off. Only Unix ntdll was rebuilt for this change.
+
+| Handles | Ready | ARM64 0175 | ARM64 0176 | x64/FEX 0175 | x64/FEX 0176 |
+|---:|---|---:|---:|---:|---:|
+| 2 | First | 21.80 | 19.30 | 25.30 | 23.20 |
+| 2 | Last | 21.60 | 20.15 | 25.25 | 24.55 |
+| 2 | Miss | 21.50 | 20.05 | 25.45 | 24.70 |
+| 8 | First | 33.90 | 30.15 | 39.40 | 35.20 |
+| 8 | Last | 37.90 | 35.95 | 43.00 | 41.30 |
+| 8 | Miss | 37.65 | 36.00 | 42.75 | 41.20 |
+| 64 | First | 185.50 | 159.05 | 192.50 | 163.40 |
+| 64 | Last | 213.15 | 206.65 | 219.65 | 212.95 |
+| 64 | Miss | 213.70 | 205.40 | 221.65 | 210.70 |
+
+With 64 handles and the first ready, 0176 was faster in all 12 pairs on both
+architectures. Separate diagnostic runs showed the same number of handle-cache
+hits and zero direct waits, multi-waits and waiter registrations in the benchmark
+thread on **both** builds. The savings are in the warm user-space scan, not in
+avoiding a kernel wait. These results do not measure cold page mappings.
+
+`tests/runtime/msync.c` passed on ARM64, x64 and i686 with MSync both on and off
+for both builds, plus eight diagnostic runs per architecture on 0176. It checks
+invalid and access-denied handles after a ready event, alias order, single
+consumption, the abandoned mutex index and APC delivery. With a ready event and
+a queued user APC, MSync returns the APC first and the server returns the event
+first on both builds. The test compares with the same backend's single-object
+wait and checks that each notification is delivered once. Replaying all 188
+patches from the pinned Wine source reproduced the measured `msync.c` exactly.
+
+## Direct x64 calls on 0175
+
+A separate probe compared linked imports with addresses resolved once before
+timing. On x64/FEX an empty `NtWaitForAlertByThreadId` poll took 1766 / 1778 ns,
+`NtQueryDefaultLocale` 1775 / 1769 ns and `NtQueryTimerResolution` 1770 / 1765 ns.
+These are medians of 40 batches per case (four processes, ten batches each,
+400,000 checked calls per batch). The corresponding ARM64 alert poll took
+16.45 / 15.78 ns. The paired x64 differences showed no consistent advantage
+for either import method. The similar x64 timings suggest a shared cost, but
+the probe did not time individual dispatch steps or consumption of a pending
+alert. No dispatch or alert behavior changed in 0176.
+
 ## Shader work
 
 **KosmicKrisp 0057.** The vertex shader takes ownership of the linked stages'

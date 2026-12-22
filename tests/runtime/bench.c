@@ -5,7 +5,7 @@
  * reference), a Windows ARM64 program (Wine alone) and a Windows x64 program (Wine and FEX).
  * The CPU tests are the same code everywhere; the Windows-only ones time system calls and
  * synchronisation. Prints one line per test, in milliseconds; lower is better.
- * Windows also has an opt-in sync-detail group with per-operation and process CPU times.
+ * Windows also has opt-in sync-detail and wait-any groups with per-operation and process CPU times.
  * Run by scripts/bench-finewine-runtime.sh. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -371,6 +371,38 @@ static void sync_baton_rounds(const struct sync_baton *baton, unsigned count)
     }
 }
 
+/* One op is one zero-time WaitAny, regardless of the number of handles. */
+static void bench_wait_any(void)
+{
+    static const unsigned sizes[] = {2, 8, MAXIMUM_WAIT_OBJECTS};
+    static const char *const cases[] = {"first", "last", "miss"};
+    HANDLE handles[MAXIMUM_WAIT_OBJECTS];
+
+    for (unsigned i = 0; i < MAXIMUM_WAIT_OBJECTS; ++i) {
+        handles[i] = CreateEventW(NULL, TRUE, FALSE, NULL);
+        sync_check(handles[i] != NULL, "CreateEventW WaitAny");
+    }
+    for (unsigned s = 0; s < ARRAYSIZE(sizes); ++s) {
+        unsigned count = sizes[s];
+        for (unsigned c = 0; c < ARRAYSIZE(cases); ++c) {
+            unsigned index = c == 0 ? 0 : c == 1 ? count - 1 : count;
+            DWORD expected = index < count ? WAIT_OBJECT_0 + index : WAIT_TIMEOUT;
+            char name[48];
+            snprintf(name, sizeof(name), "WaitAny %u (%s, 0 ms)", count, cases[c]);
+            if (index < count) sync_check(SetEvent(handles[index]), "SetEvent WaitAny");
+            for (unsigned i = 0; i < SYNC_WARMUP; ++i)
+                sync_check_wait(WaitForMultipleObjects(count, handles, FALSE, 0), expected, name);
+            struct sync_stamp start = sync_start();
+            for (unsigned i = 0; i < SYNC_OPS; ++i)
+                sync_check_wait(WaitForMultipleObjects(count, handles, FALSE, 0), expected, name);
+            sync_report(name, start, SYNC_OPS);
+            if (index < count) sync_check(ResetEvent(handles[index]), "ResetEvent WaitAny");
+        }
+    }
+    for (unsigned i = 0; i < MAXIMUM_WAIT_OBJECTS; ++i)
+        sync_check(CloseHandle(handles[i]), "CloseHandle WaitAny");
+}
+
 static void bench_sync_detail(void)
 {
     enum { HANDLE_STRIDE = 32, MUTEXES = 3 * HANDLE_STRIDE + 1 };
@@ -514,6 +546,7 @@ int main(int argc, char **argv)
 #ifdef _WIN32
     GROUP("system", bench_system); GROUP("sync", bench_sync); GROUP("jit", bench_jit);
     if (only && !strcmp(only, "sync-detail")) bench_sync_detail();
+    if (only && !strcmp(only, "wait-any")) bench_wait_any();
 #endif
     return 0;
 }

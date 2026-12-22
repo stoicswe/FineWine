@@ -536,6 +536,7 @@ Doc numbers below refer to [`docs/project-information/`](../docs/project-informa
 | `0173` | winemac: keep the compact shader overlay off cache-only and short bursts | FineWine |
 | `0174` | ntdll: acquire an idle SRW lock with one CAS and wake only armed thread-alert waiters | FineWine |
 | `0175` | msync: skip the relative timeout clock read on an already mapped, ready event | FineWine |
+| `0176` | msync: look up shared slots only as needed for non-alertable zero-time WaitAny polls | FineWine |
 
 Not in the folder: `0089` (never used), `0104` and `0125` (dropped, upstream in Wine 12).
 
@@ -1384,6 +1385,11 @@ input-method ones:
   relative timeout tries an already mapped event before reading the clock. A cold mapping or
   a mutex or semaphore acquisition still starts the timer first. Retries share one deadline.
   See `tests/runtime/bench.c` (`sync-detail`) and [the measurements](../docs/project-information/62-sync-and-shader-hot-paths.md).
+- `0176-msync-probe-waitany-polls-on-demand.patch`: after checking and pinning **all** handles,
+  a non-alertable zero-time WaitAny with multiple objects tries shared slots in index order
+  without building a retry array. It stops at the first acquisition. Alertable waits, blocking
+  waits and WaitAll keep their usual paths. Run `tests/runtime/msync.c` for correctness and
+  `tests/runtime/bench.c` with `wait-any` for [warm poll timings](../docs/project-information/62-sync-and-shader-hot-paths.md#zero-time-waitany-polls).
 
 Dropped in the move to Wine 12.0-rc1 because upstream has them (doc 54): `0104` (msi: x64 custom
 actions in an x64/ARM64EC custom action server on ARM64; upstream a1e2ee08) and `0125` (win32u:
