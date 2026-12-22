@@ -2012,6 +2012,10 @@ user's decision). See [37-kosmickrisp-and-vkd3d-proton.md](../docs/project-infor
 | `0064` | correlate displayed frame intervals with compiler activity when statistics are enabled | FineWine |
 | `0065` | reuse upload buffers after trimming a command pool and skip unchanged residency commits | FineWine |
 | `0066` | match shown drawables to preparation times and sample task paging and GPU callbacks | FineWine |
+| `0067` | avoid taking the queue mutex for ordinary submissions and non-final completions | FineWine |
+| `0068` | initialize the upload pool count and free cached buffers on release-resources resets | FineWine |
+| `0069` | skip expired Metal waits on events that have not reached their target | FineWine |
+| `0070` | reuse recently bound dynamic Metal depth/stencil states | FineWine |
 
 - `0001-kk-transform-feedback.patch`: VK_EXT_transform_feedback, which vkd3d-proton will not
   create a device without ("Lacking support for transform feedback") and Direct3D stream
@@ -2542,6 +2546,29 @@ Each patch says how it was checked; all four are FineWine's own.
   Compare task swap-in intervals and decompression counts over valid callback pairs
   for slow versus all intervals. GPU and VM activity is process-wide, can overlap other
   counts, and may arrive late. A zero denominator means no valid VM measurements.
+- `0067`: count outstanding work atomically. Ordinary submissions and non-final
+  callbacks no longer take the queue mutex just to update the count. The last
+  completion still decrements and wakes idle waiters under the mutex. Presentation,
+  replay and per-commit feedback keep their original ordering. Run
+  `bash tests/kosmickrisp/queue-idle.sh <patched mesa>` (add `--baseline` on `0066`)
+  to count locks and exercise concurrent callbacks with two idle waiters.
+- `0068`: initialize the free upload count even when the allocator returns nonzero
+  storage. A successful `VK_COMMAND_POOL_RESET_RELEASE_RESOURCES_BIT` reset frees
+  cached upload buffers, including those just returned by the reset. Ordinary resets
+  still reuse up to 32 buffers. `tests/kosmickrisp/pool-upload.c` checks both reset
+  modes with zero-filled and nonzero allocations. It counts allocations, not RSS.
+- `0069`: for an expired nonzero deadline, check the shared event before a zero-ms
+  Metal wait. A pending event can return timeout or device loss immediately. A ready
+  event costs an extra read and still goes through Metal for synchronization. Mesa's
+  wait-any loop passes literal zero; skip the clock read but keep its Metal wait to
+  avoid tight polling. `tests/kosmickrisp/sync-poll.sh <patched mesa> --metal` checks
+  deadlines and GPU write visibility and compares the two paths on the same device.
+- `0070`: cache up to 64 dynamic depth/stencil states per device. Compare the effective
+  depth settings and both stencil faces, excluding separately bound references. The
+  command buffer retains its own state across eviction. Run `tests/kosmickrisp/depth-reuse.c`
+  with and without `FW_KK_HOT_CACHE=0`. It checks GPU readback through a 256-state
+  sweep and repeated changes among four states. The timer measures CPU recording
+  only; use the displayed intervals from `0064` for game comparisons.
 
 ## `vkd3d-proton/` — Direct3D 12 on KosmicKrisp
 
