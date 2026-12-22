@@ -26,6 +26,7 @@ typedef struct {
 #define TRUE 1
 #define FALSE 0
 #define MAXIMUM_WAIT_OBJECTS 64
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 #define TIMEOUT_INFINITE INT64_MAX
 #define STATUS_SUCCESS 0
 #define STATUS_PENDING 0x103
@@ -159,7 +160,37 @@ static NTSTATUS server_wait(void *a, int b, int c, const LARGE_INTEGER *d) {
   return STATUS_TIMEOUT;
 }
 
+/* Switch which event is ready as the first scan reaches the second slot.
+ * They are never both ready, so a poll must not succeed on that scan alone. */
+static int switch_events;
+static int race_load(const int *ptr, int order) {
+  if (switch_events && ptr == &slots[1].state) {
+    switch_events = 0;
+    __atomic_store_n(&slots[0].state, 0, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&slots[1].state, 1, __ATOMIC_SEQ_CST);
+  }
+  return __atomic_load_n(ptr, order);
+}
+#define __atomic_load_n(ptr, order) race_load(ptr, order)
 /* @implementation */
+#undef __atomic_load_n
+
+static int manual_poll(void) {
+  const LARGE_INTEGER zero = {0};
+  const int objects[] = {0, 1};
+  slots[0] = (struct slot){1, 0, MSYNC_MANUAL_EVENT, 1, 0};
+  slots[1] = (struct slot){0, 0, MSYNC_MANUAL_SERVER, 1, 0};
+  switch_events = 1;
+  NTSTATUS raced = msync_wait_objs(2, objects, FALSE, 0, &zero);
+  int pass = !switch_events && raced == STATUS_TIMEOUT && !slots[0].state && slots[1].state;
+  slots[0].state = 1;
+  NTSTATUS ready = msync_wait_objs(2, objects, FALSE, 0, &zero);
+  pass = pass && ready == STATUS_SUCCESS && slots[0].state && slots[1].state;
+  printf("manual event recheck: %s raced=%u ready=%u\n", pass ? "PASS" : "FAIL", raced, ready);
+  return !pass;
+}
+
+static const LARGE_INTEGER *timeout;
 
 static int rollback_case(const char *name, int type, int initial, int owned_count, int expect_notify) {
   memset(slots, 0, 2 * sizeof(*slots));
@@ -170,7 +201,7 @@ static int rollback_case(const char *name, int type, int initial, int owned_coun
   wait_result = -999;
   use_observer = expect_notify;
   const int objects[] = {0, 1};
-  NTSTATUS result = msync_wait_objs(2, objects, FALSE, 0, NULL);
+  NTSTATUS result = msync_wait_objs(2, objects, FALSE, 0, timeout);
   if (use_observer)
     pthread_join(observer, NULL);
   int pass = injected && result == STATUS_TIMEOUT && slots[0].state == initial &&
@@ -187,7 +218,7 @@ static int success_case(const char *name, int type, int initial, int count, int 
   slots[1] = (struct slot){1, 0, MSYNC_AUTO_EVENT, 1, 0};
   inject_race = notifications = 0;
   const int objects[] = {0, 1};
-  NTSTATUS result = msync_wait_objs(2, objects, FALSE, 0, NULL);
+  NTSTATUS result = msync_wait_objs(2, objects, FALSE, 0, timeout);
   int pass = result == expected && slots[0].state == final && slots[0].count == final_count &&
              slots[1].state == 0 && !notifications;
   printf("%s: %s state=%d count=%d result=%u\n", name, pass ? "PASS" : "FAIL", slots[0].state,
@@ -195,9 +226,9 @@ static int success_case(const char *name, int type, int initial, int count, int 
   return !pass;
 }
 
-int main(void) {
-  slots = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
-  assert(slots != MAP_FAILED);
+static int run_cases(const LARGE_INTEGER *interval) {
+  timeout = interval;
+  puts(timeout ? "Zero-time polls:" : "Blocking waits:");
   int failures = 0;
   failures += rollback_case("auto-event rollback wakes sleeper", MSYNC_AUTO_EVENT, 1, 0, 1);
   failures += rollback_case("semaphore rollback wakes sleeper", MSYNC_SEMAPHORE, 1, 1, 1);
@@ -212,6 +243,16 @@ int main(void) {
                            STATUS_SUCCESS);
   failures +=
       success_case("abandoned mutex success", MSYNC_MUTEX, -1, 0, test_tid, 1, STATUS_ABANDONED);
+  return failures;
+}
+
+int main(void) {
+  const LARGE_INTEGER zero = {0};
+  slots = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
+  assert(slots != MAP_FAILED);
+  int failures = run_cases(NULL);
+  failures += run_cases(&zero);
+  failures += manual_poll();
   munmap(slots, 4096);
   return failures ? 1 : 0;
 }

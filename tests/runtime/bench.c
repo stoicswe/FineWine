@@ -5,7 +5,7 @@
  * reference), a Windows ARM64 program (Wine alone) and a Windows x64 program (Wine and FEX).
  * The CPU tests are the same code everywhere; the Windows-only ones time system calls and
  * synchronisation. Prints one line per test, in milliseconds; lower is better.
- * Windows also has opt-in sync-detail and wait-any groups with per-operation and process CPU times.
+ * Windows also has opt-in sync-detail, wait-any and wait-all groups with per-operation and CPU times.
  * Run by scripts/bench-finewine-runtime.sh. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -371,36 +371,54 @@ static void sync_baton_rounds(const struct sync_baton *baton, unsigned count)
     }
 }
 
-/* One op is one zero-time WaitAny, regardless of the number of handles. */
-static void bench_wait_any(void)
+/* One op is one zero-time wait, plus a release for the mixed WaitAll case. */
+static void bench_poll_case(const HANDLE *handles, unsigned count, BOOL all, DWORD expected,
+                            HANDLE mutex, const char *label)
+{
+    char name[64];
+    snprintf(name, sizeof(name), "%s %u (%s, 0 ms)", all ? "WaitAll" : "WaitAny", count, label);
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        unsigned ops = pass ? SYNC_OPS : SYNC_WARMUP;
+        struct sync_stamp start = sync_start();
+        for (unsigned i = 0; i < ops; ++i) {
+            sync_check_wait(WaitForMultipleObjects(count, handles, all, 0), expected, name);
+            if (mutex) sync_check(ReleaseMutex(mutex), "ReleaseMutex WaitAll");
+        }
+        if (pass) sync_report(name, start, ops);
+    }
+}
+
+static void bench_poll(BOOL all)
 {
     static const unsigned sizes[] = {2, 8, MAXIMUM_WAIT_OBJECTS};
-    static const char *const cases[] = {"first", "last", "miss"};
     HANDLE handles[MAXIMUM_WAIT_OBJECTS];
-
+    HANDLE mutex = all ? CreateMutexW(NULL, FALSE, NULL) : NULL;
+    if (all) sync_check(mutex != NULL, "CreateMutexW WaitAll");
     for (unsigned i = 0; i < MAXIMUM_WAIT_OBJECTS; ++i) {
-        handles[i] = CreateEventW(NULL, TRUE, FALSE, NULL);
-        sync_check(handles[i] != NULL, "CreateEventW WaitAny");
+        handles[i] = CreateEventW(NULL, TRUE, all, NULL);
+        sync_check(handles[i] != NULL, "CreateEventW poll");
     }
     for (unsigned s = 0; s < ARRAYSIZE(sizes); ++s) {
         unsigned count = sizes[s];
-        for (unsigned c = 0; c < ARRAYSIZE(cases); ++c) {
-            unsigned index = c == 0 ? 0 : c == 1 ? count - 1 : count;
-            DWORD expected = index < count ? WAIT_OBJECT_0 + index : WAIT_TIMEOUT;
-            char name[48];
-            snprintf(name, sizeof(name), "WaitAny %u (%s, 0 ms)", count, cases[c]);
-            if (index < count) sync_check(SetEvent(handles[index]), "SetEvent WaitAny");
-            for (unsigned i = 0; i < SYNC_WARMUP; ++i)
-                sync_check_wait(WaitForMultipleObjects(count, handles, FALSE, 0), expected, name);
-            struct sync_stamp start = sync_start();
-            for (unsigned i = 0; i < SYNC_OPS; ++i)
-                sync_check_wait(WaitForMultipleObjects(count, handles, FALSE, 0), expected, name);
-            sync_report(name, start, SYNC_OPS);
-            if (index < count) sync_check(ResetEvent(handles[index]), "ResetEvent WaitAny");
+        if (all) bench_poll_case(handles, count, TRUE, WAIT_OBJECT_0, NULL, "ready");
+        for (unsigned end = 0; end < 2; ++end) {
+            unsigned index = end ? count - 1 : 0;
+            HANDLE event = handles[index];
+            sync_check(all ? ResetEvent(event) : SetEvent(event), "change poll event");
+            bench_poll_case(handles, count, all, all ? WAIT_TIMEOUT : WAIT_OBJECT_0 + index, NULL,
+                            all ? (end ? "last clear" : "first clear") : (end ? "last" : "first"));
+            sync_check(all ? SetEvent(event) : ResetEvent(event), "restore poll event");
         }
+        if (all) {
+            HANDLE last = handles[count - 1];
+            handles[count - 1] = mutex;
+            bench_poll_case(handles, count, TRUE, WAIT_OBJECT_0, mutex, "mutex + release");
+            handles[count - 1] = last;
+        } else bench_poll_case(handles, count, FALSE, WAIT_TIMEOUT, NULL, "miss");
     }
+    if (mutex) sync_check(CloseHandle(mutex), "CloseHandle WaitAll mutex");
     for (unsigned i = 0; i < MAXIMUM_WAIT_OBJECTS; ++i)
-        sync_check(CloseHandle(handles[i]), "CloseHandle WaitAny");
+        sync_check(CloseHandle(handles[i]), "CloseHandle poll event");
 }
 
 static void bench_sync_detail(void)
@@ -546,7 +564,8 @@ int main(int argc, char **argv)
 #ifdef _WIN32
     GROUP("system", bench_system); GROUP("sync", bench_sync); GROUP("jit", bench_jit);
     if (only && !strcmp(only, "sync-detail")) bench_sync_detail();
-    if (only && !strcmp(only, "wait-any")) bench_wait_any();
+    if (only && !strcmp(only, "wait-any")) bench_poll(FALSE);
+    if (only && !strcmp(only, "wait-all")) bench_poll(TRUE);
 #endif
     return 0;
 }
