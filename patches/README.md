@@ -49,7 +49,7 @@ directory. Details and authorship: [Licence and provenance](#licence-and-provena
 | `x64/stage2-dwproton` | 41 (`misc` 4, `em-backports` 17, `ace-core` 20) | same | same | Patcher, x64 |
 | `x64/moltenvk` | 7 + 1 SPIRV-Cross | MoltenVK v1.4.2 | `scripts/build-moltenvk.sh` | Patcher (x64 and ARM payloads) and FineWine |
 | `ARM` | 17 (`stage1-macos` 7, `stage2-dwproton/ace-core` 6, `misc` 4) + `winemac-shim/fwalpha.m` | Wine 11.21 | `scripts/build-wine-arm.sh apply` | Patcher, ARM; also the base of FineWine's runtime |
-| `runtime` | 179 | Wine 12.0-rc1, after `ARM` | `scripts/build-finewine-runtime.sh apply` | FineWine |
+| `runtime` | 182 | Wine 12.0-rc1, after `ARM` | `scripts/build-finewine-runtime.sh apply` | FineWine |
 | `fex` | 23 | FEX-2612 | `scripts/build-fex.sh` | FineWine |
 | `dxmt` | 21 + meson cross file | DXMT (`DXMT_COMMIT`) | `scripts/build-dxmt.sh` | FineWine |
 | `dxvk` | 3 | DXVK 1.10.3 from CrossOver's source archive | `scripts/build-dxvk.sh` | FineWine |
@@ -544,6 +544,7 @@ Doc numbers below refer to [`docs/project-information/`](../docs/project-informa
 | `0182` | ntdll: promote interleaved mixed-page reads and avoid per-hit signal-mask calls on Apple silicon | FineWine |
 | `0183` | win32u, winemac, server: recapture on a stationary click and center the hidden fullscreen camera | FineWine |
 | `0184` | win32u, winemac: hide the resize frame around client-drawn captions | FineWine |
+| `0185` | ntdll: keep low-fragmentation heap groups separate from ordinary allocations | FineWine |
 
 Not in the folder: `0089` (never used), `0104` and `0125` (upstream in Wine 12), `0105` (folded into `0015`).
 
@@ -1447,6 +1448,13 @@ input-method ones:
   window can draw its own title bar but leave the standard resize margins on the other three
   sides. Show only the client area and allow native resizing without a second title bar.
   This keeps the unpainted strips out of both software and GPU windows at the current DPI.
+
+- `0185-ntdll-isolate-lfh-groups-from-backend-blocks.patch`: on growable heaps, small
+  low-fragmentation heap (LFH) groups no longer reuse holes between ordinary allocations.
+  They get separate regions on demand. Large groups retain their own virtual allocations.
+  Heap walks include both kinds of regions and still report whole groups, not individual
+  slots. The existing delayed-free mode keeps LFH off. `tests/runtime/heap-lfh.c` checks
+  isolation, resizing, walks, validation and destruction, including a full delayed-free queue.
 
 Dropped in the move to Wine 12.0-rc1 because upstream has them (doc 54): `0104` (msi: x64 custom
 actions in an x64/ARM64EC custom action server on ARM64; upstream a1e2ee08) and `0125` (win32u:

@@ -472,6 +472,18 @@ else
   else
     fail "could not build tests/runtime/compat-switches.c"; tail -n 3 "$WORK/compat-build.log"
   fi
+  for arch in aarch64 x86_64 i686; do
+    cc="$REPO/build/llvm-mingw/bin/$arch-w64-mingw32-clang"
+    if [ "$arch" = i686 ] && [ ! -x "$cc" ]; then continue; fi
+    exe="$WORK/heap-lfh-$arch.exe"
+    if "$cc" -O1 -o "$exe" "$REPO/tests/runtime/heap-lfh.c" >"$WORK/heap-lfh.log" 2>&1 \
+       && (unset WINE_HEAP_DELAY_FREE; "$RT/bin/wine" "$exe") </dev/null >>"$WORK/heap-lfh.log" 2>&1 \
+       && WINE_HEAP_DELAY_FREE=1 "$RT/bin/wine" "$exe" </dev/null >>"$WORK/heap-lfh.log" 2>&1; then
+      pass "$arch: LFH groups stay separate from ordinary blocks; fixed and delayed heaps validate"
+    else
+      fail "$arch: heap isolation and teardown"; tail -n 6 "$WORK/heap-lfh.log"
+    fi
+  done
   # The single-game cases from Proton's Wine (runtime patch 0059) apply to their game and to
   # nothing else: one of them, GDI+'s measure of a lone line break, with its Steam id and without.
   if "$MINGW" -O1 -o "$WORK/game-cases.exe" "$REPO/tests/runtime/game-cases.c" -lgdiplus -lgdi32 >"$WORK/game-cases-build.log" 2>&1; then
