@@ -385,7 +385,7 @@ Doc numbers below refer to [`docs/project-information/`](../docs/project-informa
 | `0012` | full screen in a Space or borderless; Metal HUD toggle | FineWine |
 | `0013` | `<prefix>/.finewine-alive` held open (Force Shut Down) | FineWine |
 | `0014` | do-nothing stand-in for 32-bit runtime setup programs | FineWine |
-| `0015` | Chromium programs draw in the main process, in software | FineWine |
+| `0015` | Chromium GPU compositing in the process that owns the window | FineWine |
 | `0016` | zero partial host pages on decommit (16K pages) | FineWine |
 | `0017` | programs go by their own name; tray icons in the menu bar | FineWine |
 | `0018` | round corners for windows without a Mac title bar | FineWine |
@@ -473,7 +473,6 @@ Doc numbers below refer to [`docs/project-information/`](../docs/project-informa
 | `0101` | a fault on a non-Wine thread crashes instead of hanging | FineWine |
 | `0102` | 32-bit network sends and receives find their buffers | FineWine |
 | `0103` | message boxes and controls drawn as the Mac's | FineWine (doc 41) |
-| `0105` | Electron 43; ANGLE on SwiftShader for newer Chromium | FineWine |
 | `0106` | Burn's own children and Paradox's launcher stubs run for real | FineWine |
 | `0107` | Windows menus as Mac menus | FineWine (doc 42) |
 | `0108` | taskbar progress on the Dock icon; balloons as notifications | FineWine (doc 43) |
@@ -488,7 +487,7 @@ Doc numbers below refer to [`docs/project-information/`](../docs/project-informa
 | `0117` | shader overlay counts pipelines; detail setting | FineWine |
 | `0118` | tell FineWine when macOS privacy refuses a folder | FineWine (doc 47) |
 | `0119` | throttle `GetConnectivity` for DEATH STRANDING 2 | Valve 1729f00e (experimental_10.0 only) |
-| `0120` | Proton's command-line switches for named Chromium programs | Proton |
+| `0120` | WebView2 startup on ARM64 | Proton |
 | `0121` | Proton's H.264 decoder cases for four games | Proton |
 | `0122` | `WINE_IGNORE_STARTUP_SHOW_WINDOW` | Proton |
 | `0123` | a Steam game's volume root is not a mount point | Proton (CW bug 28091) |
@@ -544,8 +543,9 @@ Doc numbers below refer to [`docs/project-information/`](../docs/project-informa
 | `0181` | winemac: size a full-screen Space independently of the desktop menu bar | FineWine |
 | `0182` | ntdll: promote interleaved mixed-page reads and avoid per-hit signal-mask calls on Apple silicon | FineWine |
 | `0183` | win32u, winemac, server: recapture on a stationary click and center the hidden fullscreen camera | FineWine |
+| `0184` | win32u, winemac: hide the resize frame around client-drawn captions | FineWine |
 
-Not in the folder: `0089` (never used), `0104` and `0125` (dropped, upstream in Wine 12).
+Not in the folder: `0089` (never used), `0104` and `0125` (upstream in Wine 12), `0105` (folded into `0015`).
 
 ### Runtime patch details
 
@@ -604,10 +604,12 @@ Not in the folder: `0089` (never used), `0104` and `0125` (dropped, upstream in 
   `ueprereqsetup*`), a built-in program that does nothing and succeeds runs in its place, so
   the installer that started it carries on. Other 32-bit programs run (0043), and so do Burn's own
   children (0106).
-- `0015-kernelbase-keep-chromium-drawing-in-the-main-process-in-software.patch`: programs with Chromium's
-  files beside them (CEF, Electron) get `--in-process-gpu --disable-gpu --disable-gpu-compositing`: neither DXMT nor the Mac driver
-  can draw into a window from a process that does not own it, which is what Chromium's GPU process does.
-  `FINEWINE_CHROMIUM_FLAGS` names other switches, or `none`.
+- `0015-kernelbase-keep-chromium-gpu-composition-in-the-window-owner.patch`: CEF, Electron
+  and NW.js get `--in-process-gpu --disable-direct-composition`. DXMT presents in the process
+  that owns the window, without Windows DirectComposition. GPU compositing stays available.
+  Detection uses the loaded engine, not the game's name. Helpers and `--type=` children keep
+  their arguments. `FINEWINE_CHROMIUM_FLAGS` replaces the defaults; `none` adds nothing.
+  Tests: `tests/runtime/chromium.c` and `tests/runtime/cmdline.c`.
 - `0016-ntdll-zero-partial-host-pages-when-memory-is-decommitted.patch`: memory that is
   decommitted and committed again must read as zeroes; with the Mac's 16K pages the 4K pages at
   the ends of a range kept their contents, and Chromium's JavaScript engine crashed on them.
@@ -1084,13 +1086,7 @@ Not in the folder: `0089` (never used), `0104` and `0125` (dropped, upstream in 
   by AppKit, light and dark. `FINEWINE_NATIVE_MESSAGE_BOXES=0` and `FINEWINE_MAC_CONTROLS=0`
   turn the two halves off; `FINEWINE_ALERT_ANSWER` answers alerts in tests. Write-up:
   [`docs/project-information/41-mac-look-for-wine-windows.md`](../docs/project-information/41-mac-look-for-wine-windows.md).
-- `0105-kernelbase-recognise-electron-43-and-ask-newer-chromium-for-angle-on-swiftshader.patch`:
-  0015 found Electron programs by `ffmpeg.dll` among their imports, which Electron 43 (the
-  Paradox Launcher 2026.15) no longer has; Electron is now also found by its
-  `napi_module_register` export (the `.pak` file beside it is still required). Chromium 150
-  showed no window until also given `--use-angle=swiftshader --use-gl=angle`, which are now in
-  the default set. Tried with the Paradox Launcher (window shown); `FINEWINE_CHROMIUM_FLAGS`
-  still replaces the whole set.
+- `0105` retired: Electron 43 detection moved to `0015`. FineWine no longer forces SwiftShader.
 - `0106-ntdll-run-burn-s-own-children-and-paradox-s-launcher-stubs-for-real.patch`: a program
   started with one of WiX Burn's `-burn.*` switches runs for real instead of 0014's stand-in
   (the bundle waited five minutes for a child that never connected, then failed with
@@ -1172,10 +1168,9 @@ Not in the folder: `0089` (never used), `0104` and `0125` (dropped, upstream in 
   SteamAppId) 3280350, `INetworkListManager::GetConnectivity` sleeps 1 ms per call, so the game's
   tight polling loop stops taking the cores its workers need (ValveSoftware/Proton#9593). FineWine's
   Steam start now always sets SteamGameId/SteamAppId. Test: `tests/runtime/connectivity-throttle.c`.
-- `0120-kernelbase-proton-s-command-line-switches-for-named-chromium-programs.patch`: Proton's
-  table of switches appended when named NW.js/CEF/WebView2 programs start (Valve's bleeding-edge
-  2026-12-03), including `msedgewebview2.exe --no-sandbox` on ARM64; Proton's Paradox Launcher entry
-  is left out (FineWine's 0105 handles it). Test: `tests/runtime/command-line-additions.c`.
+- `0120-kernelbase-proton-webview2-startup-on-arm64.patch`: keeps Proton's ARM64 WebView2
+  startup switch. Chromium graphics switches now come from `0015` rather than a table of game
+  names and Steam IDs. Test: `tests/runtime/command-line-additions.c`.
 - `0121-winegstreamer-proton-s-h264-decoder-cases-for-four-games.patch`: no Direct3D 11 output
   from the H.264 decoder for 2009100, 2555360 and Phantom Blade Zero (4115450), no low-latency
   decoding for 2009100, 2555360 and 1630110. Test: `tests/runtime/h264-game-cases.c`.
@@ -1447,6 +1442,11 @@ input-method ones:
   `tests/winemac/run-game-input-source.sh` exercise the policy without taking the real
   pointer. For a manual check, switch away and back, click without moving or typing,
   rotate the camera, then open a menu and check that the pointer is free again.
+
+- `0184-win32u-winemac-hide-resize-borders-on-client-drawn-captions.patch`: a resizable
+  window can draw its own title bar but leave the standard resize margins on the other three
+  sides. Show only the client area and allow native resizing without a second title bar.
+  This keeps the unpainted strips out of both software and GPU windows at the current DPI.
 
 Dropped in the move to Wine 12.0-rc1 because upstream has them (doc 54): `0104` (msi: x64 custom
 actions in an x64/ARM64EC custom action server on ARM64; upstream a1e2ee08) and `0125` (win32u:

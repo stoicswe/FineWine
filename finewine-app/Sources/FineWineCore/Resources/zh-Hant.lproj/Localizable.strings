@@ -1442,7 +1442,7 @@
 "env_known.WINE_HEAP_TOP_DOWN" = "1 優先從高位址配置記憶體。";
 "env_known.WINE_DISABLE_SFN" = "1 關閉 8.3 短檔名（如 PROGRA~1）。";
 "env_known.FINEWINE_NO_REDIST_STANDIN" = "0 用一個什麼都不做的程式代替 32 位元 Visual C++ 和 DirectX 安裝程式，而不是執行它們。";
-"env_known.FINEWINE_CHROMIUM_FLAGS" = "網頁型啟動器（Chromium、CEF）的開關。\"none\" 不加入；預設在主行程中以軟體繪製。";
+"env_known.FINEWINE_CHROMIUM_FLAGS" = "以 Chromium 為基礎的啟動器參數。預設在主行程中使用 GPU 合成。設為 \"none\" 則不加入參數。";
 "env_known.FINEWINE_BREAK_JOIN_DEADLOCK" = "0 關閉針對執行緒等待自己等待者所持鎖的修正（《全境封鎖》結束時卡住）。";
 "env_known.FINEWINE_DUALSTACK_IPV4_OPTIONS" = "0 關閉 IPv6 通訊端上的 IPv4 選項。";
 "env_known.WINE_IGNORE_STARTUP_SHOW_WINDOW" = "1 忽略程式啟動時指定的視窗狀態，適用於從啟動器開啟時最小化或隱藏的遊戲。";

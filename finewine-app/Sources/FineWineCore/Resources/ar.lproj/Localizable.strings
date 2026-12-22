@@ -1427,7 +1427,7 @@
 "env_known.WINE_HEAP_TOP_DOWN" = "‏1 يخصص الذاكرة من العناوين العليا أولاً.";
 "env_known.WINE_DISABLE_SFN" = "‏1 يعطّل أسماء الملفات القصيرة 8.3 (مثل PROGRA~1).";
 "env_known.FINEWINE_NO_REDIST_STANDIN" = "‏0 يستبدل برامج إعداد Visual C++ وDirectX ذات 32 بت ببرنامج لا يفعل شيئاً بدلاً من تشغيلها.";
-"env_known.FINEWINE_CHROMIUM_FLAGS" = "مفاتيح للمشغّلات المبنية على الويب (Chromium وCEF). \"none\" لا يضيف شيئاً؛ والافتراضي يرسم برمجياً في العملية الرئيسية.";
+"env_known.FINEWINE_CHROMIUM_FLAGS" = "خيارات للمشغّلات المبنية على Chromium. يجري تركيب الصورة افتراضياً باستخدام معالج الرسومات في العملية الرئيسية. استخدم \"none\" لعدم إضافة أي خيارات.";
 "env_known.FINEWINE_BREAK_JOIN_DEADLOCK" = "‏0 يعطّل إصلاح خيط ينتظر قفلاً يملكه من ينتظره (تجمّد الخروج في The Division).";
 "env_known.FINEWINE_DUALSTACK_IPV4_OPTIONS" = "‏0 يعطّل خيارات IPv4 على مقابس IPv6.";
 "env_known.WINE_IGNORE_STARTUP_SHOW_WINDOW" = "‏1 يتجاهل حالة النافذة التي بدأ بها البرنامج، للألعاب التي تفتح مصغّرة أو مخفية من المشغّل.";

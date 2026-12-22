@@ -1499,7 +1499,7 @@
 "env_known.WINE_HEAP_TOP_DOWN" = "1 hands out memory from high addresses first.";
 "env_known.WINE_DISABLE_SFN" = "1 turns off short 8.3 file names (such as PROGRA~1).";
 "env_known.FINEWINE_NO_REDIST_STANDIN" = "0 replaces 32-bit Visual C++ and DirectX setup programs with one that does nothing, instead of running them.";
-"env_known.FINEWINE_CHROMIUM_FLAGS" = "Switches for web-based launchers (Chromium, CEF). \"none\" adds none; the default draws in software in the main process.";
+"env_known.FINEWINE_CHROMIUM_FLAGS" = "Switches for Chromium-based launchers. By default, GPU compositing runs in the main process. Use \"none\" to add no switches.";
 "env_known.FINEWINE_BREAK_JOIN_DEADLOCK" = "0 turns off the fix for a thread waiting on a lock its own waiter holds (The Division's Quit hang).";
 "env_known.FINEWINE_DUALSTACK_IPV4_OPTIONS" = "0 turns off IPv4 socket options on IPv6 sockets.";
 "env_known.WINE_IGNORE_STARTUP_SHOW_WINDOW" = "1 ignores the window state a program was started with, for games that open minimised or hidden from a launcher.";

@@ -498,9 +498,8 @@ else
   else
     fail "could not build tests/runtime/connectivity-throttle.c"; tail -n 3 "$WORK/connectivity-build.log"
   fi
-  # Proton's command-line switches for named Chromium programs (runtime patch 0120): a copy of the
-  # test as "8Bit Fiesta Steam\nw.exe" gets --disable_direct_composition=1 on both CreateProcess
-  # paths, a plain nw.exe does not.
+  # WebView2 on ARM64 still needs its startup switch on both CreateProcess paths. Graphics
+  # switches depend on the engine loaded in the child, never on the game's path.
   if "$MINGW" -O1 -municode -o "$WORK/cmdline-additions-x64.exe" "$REPO/tests/runtime/command-line-additions.c" >"$WORK/cmdline-additions-build.log" 2>&1 \
      && "$MINGWA_CS" -O1 -municode -o "$WORK/cmdline-additions-arm64.exe" "$REPO/tests/runtime/command-line-additions.c" >>"$WORK/cmdline-additions-build.log" 2>&1; then
     bad=""
@@ -508,7 +507,7 @@ else
       got="$("$RT/bin/wine" "$WORK/cmdline-additions-$arch.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
       [ "$got" = "cmdline-additions: named=1 cmdline=1 other=0" ] || bad="$bad $arch: '$got';"
     done
-    if [ -z "$bad" ]; then pass "Proton's command-line switches reach a named program on both CreateProcess paths and no other (ARM64, x64)"
+    if [ -z "$bad" ]; then pass "WebView2 startup on both CreateProcess paths, no graphics switches by game name (ARM64, x64)"
     else fail "command-line additions:$bad"; fi
   else
     fail "could not build tests/runtime/command-line-additions.c"; tail -n 3 "$WORK/cmdline-additions-build.log"
@@ -996,11 +995,22 @@ else
      && "$MINGW" -O1 -municode -o "$WORK/cef/start.exe" "$REPO/tests/runtime/start-and-wait.c" >>"$WORK/cef-build.log" 2>&1; then
     "$RT/bin/wine" "$WORK/cef/start.exe" vc_redist.x64.exe </dev/null >/dev/null 2>&1 || true
     got="$(cat "$WORK/cef/cmdline.txt" 2>/dev/null || true)"
-    case "$got" in *"--disable-gpu"*|*"--in-process-gpu"*|"") fail "a plain program in a Chromium folder was started with: ${got:-nothing (it did not run)}" ;;
+    case "$got" in *"--disable-gpu"*|*"--in-process-gpu"*|*"--disable-direct-composition"*|"") fail "a plain program in a Chromium folder was started with: ${got:-nothing (it did not run)}" ;;
       *"/install /quiet /norestart"*) pass "a program that only shares a folder with Chromium keeps the command line it was given" ;;
       *) fail "unexpected command line: $got" ;; esac
   else
     fail "could not build tests/runtime/cmdline.c"; tail -n 3 "$WORK/cef-build.log"
+  fi
+  if "$MINGW" -O1 -o "$WORK/cef/engine.exe" "$REPO/tests/runtime/chromium.c" >"$WORK/engine-build.log" 2>&1; then
+    if (cd "$WORK/cef" && FINEWINE_CHROMIUM_FLAGS= "$RT/bin/wine" engine.exe &&
+        FINEWINE_CHROMIUM_FLAGS= "$RT/bin/wine" engine.exe --in-process-gpu &&
+        FINEWINE_CHROMIUM_FLAGS= "$RT/bin/wine" engine.exe --type=renderer &&
+        FINEWINE_CHROMIUM_FLAGS=none "$RT/bin/wine" engine.exe none &&
+        FINEWINE_CHROMIUM_FLAGS=--use-angle=gl "$RT/bin/wine" engine.exe override) </dev/null; then
+      pass "Electron keeps GPU composition and respects subprocesses and overrides"
+    else fail "Chromium graphics switches"; fi
+  else
+    fail "could not build tests/runtime/chromium.c"; tail -n 3 "$WORK/engine-build.log"
   fi
   # The stand-in for the Steam client: a program started through it finds Steam "running".
   STEAM="$RT/share/finewine/steam/steam.exe"

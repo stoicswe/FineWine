@@ -1426,7 +1426,7 @@
 "env_known.WINE_HEAP_TOP_DOWN" = "1이면 높은 주소부터 메모리를 할당합니다.";
 "env_known.WINE_DISABLE_SFN" = "1이면 8.3 짧은 파일 이름(PROGRA~1 등)을 끕니다.";
 "env_known.FINEWINE_NO_REDIST_STANDIN" = "0이면 32비트 Visual C++ 및 DirectX 설치 프로그램을 실행하지 않고 아무것도 하지 않는 프로그램으로 바꿉니다.";
-"env_known.FINEWINE_CHROMIUM_FLAGS" = "웹 기반 런처(Chromium, CEF)용 스위치. \"none\"이면 아무것도 추가하지 않습니다. 기본값은 메인 프로세스에서 소프트웨어로 그립니다.";
+"env_known.FINEWINE_CHROMIUM_FLAGS" = "Chromium 기반 런처용 스위치입니다. 기본적으로 메인 프로세스에서 GPU 합성을 사용합니다. \"none\"으로 설정하면 스위치를 추가하지 않습니다.";
 "env_known.FINEWINE_BREAK_JOIN_DEADLOCK" = "0이면 스레드가 자신을 기다리는 쪽이 가진 잠금을 기다리는 문제의 수정(디비전 종료 멈춤)을 끕니다.";
 "env_known.FINEWINE_DUALSTACK_IPV4_OPTIONS" = "0이면 IPv6 소켓의 IPv4 옵션을 끕니다.";
 "env_known.WINE_IGNORE_STARTUP_SHOW_WINDOW" = "1이면 프로그램이 시작될 때 지정된 윈도우 상태를 무시합니다. 런처에서 열면 최소화되거나 숨겨지는 게임용입니다.";
