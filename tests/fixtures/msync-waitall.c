@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
-/* Runs Wine's msync_wait_objs() (pasted in at @implementation) in WaitAll mode
- * on two objects. A competing consumer takes object 1 right before our CAS on
+/* Runs Wine's msync_wait_objs() (pasted in at @implementation) on two objects.
+ * In WaitAll, a competing consumer takes object 1 right before our CAS on
  * it, so the wait must roll back object 0. An observer thread sleeps on object
- * 0 with a real ulock wait and must be woken by that rollback.
+ * 0 with a real ulock wait and must be woken by that rollback. Timed WaitAny
+ * uses a fake clock and a spurious wake to check deadline handling.
  */
 #include <assert.h>
 #include <errno.h>
@@ -116,9 +117,29 @@ static int race_cas(int *ptr, int expected, int desired) {
 }
 #define __sync_val_compare_and_swap(ptr, old, value) race_cas(ptr, old, value)
 
-static void *get_shm(int obj) { return &slots[obj]; }
+enum { CLOCK_START = 1000, INTERVAL = 50 };
+static struct wait_trace {
+  NTSTATUS result;
+  int cold, probes, lookups, clocks, early_map, early_load, apcs, waits;
+  ULONGLONG deadlines[2];
+} trace = {.cold = -1};
+
+/* Model one slot on a separate, initially unmapped page. */
+static void *lookup_shm(unsigned int obj, BOOL map) {
+  ++trace.lookups;
+  if (!map)
+    ++trace.probes;
+  if (obj == trace.cold) {
+    if (!map)
+      return NULL;
+    trace.early_map = !trace.clocks;
+    trace.cold = -1;
+  }
+  return &slots[obj];
+}
+static void *get_shm(int obj) { return lookup_shm(obj, TRUE); }
 static int GetCurrentThreadId(void) { return test_tid; }
-static void NtQuerySystemTime(LARGE_INTEGER *t) { t->QuadPart = 0; }
+static void NtQuerySystemTime(LARGE_INTEGER *t) { t->QuadPart = CLOCK_START + trace.clocks++; }
 static void signal_all(void *shm, unsigned int obj) {
   (void)obj;
   ++notifications;
@@ -138,9 +159,11 @@ static NTSTATUS msync_wait_multiple(const int *objs, void **shm, int alert, void
   (void)alert;
   (void)alert_shm;
   (void)count;
-  (void)end;
   (void)tid;
-  return STATUS_TIMEOUT;
+  /* Wake once with both events still clear, then time out. */
+  if (trace.waits < ARRAY_SIZE(trace.deadlines))
+    trace.deadlines[trace.waits] = end ? *end : 0;
+  return ++trace.waits == 1 ? STATUS_PENDING : STATUS_TIMEOUT;
 }
 /* Only an abandoned mutex (tid -1) is waited on; it is immediately available. */
 static NTSTATUS do_single_wait(int obj, void *shm, int alert, void *alert_shm, ULONGLONG *end,
@@ -157,6 +180,7 @@ static NTSTATUS server_wait(void *a, int b, int c, const LARGE_INTEGER *d) {
   (void)b;
   (void)c;
   (void)d;
+  ++trace.apcs;
   return STATUS_TIMEOUT;
 }
 
@@ -164,6 +188,8 @@ static NTSTATUS server_wait(void *a, int b, int c, const LARGE_INTEGER *d) {
  * They are never both ready, so a poll must not succeed on that scan alone. */
 static int switch_events;
 static int race_load(const int *ptr, int order) {
+  if (ptr == &slots[0].state && !trace.clocks)
+    trace.early_load = 1;
   if (switch_events && ptr == &slots[1].state) {
     switch_events = 0;
     __atomic_store_n(&slots[0].state, 0, __ATOMIC_SEQ_CST);
@@ -246,6 +272,62 @@ static int run_cases(const LARGE_INTEGER *interval) {
   return failures;
 }
 
+static void timed_any(struct slot first, struct slot second, int cold, int alert) {
+  const LARGE_INTEGER relative = {-INTERVAL};
+  const int objects[] = {0, 1};
+  slots[0] = first;
+  slots[1] = second;
+  slots[2] = (struct slot){1, 0, MSYNC_MANUAL_EVENT, 1, 0};
+  trace = (struct wait_trace){.cold = cold};
+  trace.result = msync_wait_objs(2, objects, TRUE, alert, &relative);
+}
+
+static int check_any(const char *name, NTSTATUS expected, int pass) {
+  pass = pass && trace.result == expected && (expected == STATUS_TIMEOUT || !trace.waits);
+  printf("%s: %s result=%u clocks=%d lookups=%d waits=%d\n", name, pass ? "PASS" : "FAIL",
+         trace.result, trace.clocks, trace.lookups, trace.waits);
+  return !pass;
+}
+
+static int timed_any_cases(void) {
+  const struct slot ready = {1, 0, MSYNC_AUTO_EVENT, 1, 0}, clear = {0, 0, MSYNC_AUTO_EVENT, 1, 0};
+  const struct slot mutex = {0, 0, MSYNC_MUTEX, 1, 0}, semaphore = {1, 1, MSYNC_SEMAPHORE, 1, 0};
+  int failures = 0;
+  puts("Relative WaitAny waits:");
+
+  timed_any(ready, ready, 0, 0);
+  /* Before 0178 even a warm event went through the ordinary deadline path. */
+  int has_probe = trace.probes != 0;
+  failures += check_any("clock before cold mapping", STATUS_SUCCESS,
+                        trace.clocks == 1 && trace.cold == -1 && !trace.early_map &&
+                            !trace.early_load && !slots[0].state && slots[1].state);
+
+  timed_any(ready, ready, 1, 0);
+  failures += check_any("warm first auto event", STATUS_SUCCESS,
+                        !slots[0].state && slots[1].state &&
+                            (!has_probe || (!trace.clocks && trace.lookups == 1 && trace.cold == 1)));
+
+  timed_any(mutex, ready, -1, 0);
+  failures += check_any("clock before mutex acquisition", STATUS_SUCCESS,
+                        trace.clocks == 1 && !trace.early_load && slots[0].state == test_tid &&
+                            slots[0].count == 1 && slots[1].state);
+
+  timed_any(semaphore, ready, -1, 0);
+  failures += check_any("clock before semaphore acquisition", STATUS_SUCCESS,
+                        trace.clocks == 1 && !trace.early_load && !slots[0].state && slots[1].state);
+
+  timed_any(ready, ready, -1, 2);
+  failures += check_any("APC before ready event", STATUS_USER_APC,
+                        trace.apcs == 1 && slots[0].state && slots[1].state);
+
+  timed_any(clear, clear, -1, 0);
+  failures += check_any("one deadline across spurious wake", STATUS_TIMEOUT,
+                        trace.clocks == 1 && trace.waits == 2 &&
+                            trace.deadlines[0] == CLOCK_START + INTERVAL &&
+                            trace.deadlines[1] == trace.deadlines[0]);
+  return failures;
+}
+
 int main(void) {
   const LARGE_INTEGER zero = {0};
   slots = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
@@ -253,6 +335,7 @@ int main(void) {
   int failures = run_cases(NULL);
   failures += run_cases(&zero);
   failures += manual_poll();
+  failures += timed_any_cases();
   munmap(slots, 4096);
   return failures ? 1 : 0;
 }

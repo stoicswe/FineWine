@@ -389,19 +389,33 @@ static void test_wait_any_poll(void)
     HANDLE bad[] = {first, modify};
     struct alertable_wait w = {0};
     DWORD first_result, other_result;
+    ULONGLONG before;
 
     /* A ready first object must not hide a bad later handle or lose its signal. */
     require(semaphore != NULL, "CreateSemaphoreW for WaitAny");
     expect_error("WaitAny checks later access", WaitForMultipleObjects(2, bad, FALSE, 0) == WAIT_FAILED,
                  ERROR_ACCESS_DENIED);
+    expect_error("timed WaitAny checks later access", WaitForMultipleObjects(2, bad, FALSE, DEADLINE) == WAIT_FAILED,
+                 ERROR_ACCESS_DENIED);
     require(CloseHandle(modify), "close modify-only WaitAny handle");
     expect_error("WaitAny checks later closed handle", WaitForMultipleObjects(2, bad, FALSE, 0) == WAIT_FAILED,
                  ERROR_INVALID_HANDLE);
+    expect_error("timed WaitAny checks later closed handle",
+                 WaitForMultipleObjects(2, bad, FALSE, DEADLINE) == WAIT_FAILED, ERROR_INVALID_HANDLE);
 
     expect("WaitAny consumes only first event", WaitForMultipleObjects(4, handles, FALSE, 0), WAIT_OBJECT_0);
     expect("WaitAny selects first alias", WaitForMultipleObjects(4, handles, FALSE, 0), WAIT_OBJECT_0 + 1);
     expect("WaitAny preserves later permit", WaitForMultipleObjects(4, handles, FALSE, 0), WAIT_OBJECT_0 + 3);
     expect("WaitAny consumed each signal once", WaitForMultipleObjects(4, handles, FALSE, 0), WAIT_TIMEOUT);
+
+    signal_event(second);
+    signal_event(first);
+    expect("timed WaitAny takes first auto event", WaitForMultipleObjects(2, handles, FALSE, DEADLINE), WAIT_OBJECT_0);
+    expect("timed WaitAny leaves second event ready", WaitForMultipleObjects(2, handles, FALSE, DEADLINE),
+           WAIT_OBJECT_0 + 1);
+    before = GetTickCount64();
+    expect("timed WaitAny with both events clear", WaitForMultipleObjects(2, handles, FALSE, 64), WAIT_TIMEOUT);
+    require(GetTickCount64() - before >= 32, "timed WaitAny returned too early");
 
     /* MSync checks user APCs before ready objects; the server checks them
      * afterwards. Match the single-object path and drain both notifications. */

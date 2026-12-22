@@ -2953,6 +2953,14 @@ if "$RT/bin/wine" wineboot --init </dev/null >"$WORK/msync.log" 2>&1 && [ -f "$W
     else
       fail "MSync $arch"; tail -n 8 "$WORK/msync-$arch.log"
     fi
+    log="$WORK/threadpool-timers-$arch.log"
+    if "$cc" -O2 -o "$WORK/threadpool-timers-$arch.exe" "$REPO/tests/runtime/threadpool-timers.c" >"$log" 2>&1 &&
+       perl -e 'alarm 45; exec @ARGV' "$RT/bin/wine" "$WORK/threadpool-timers-$arch.exe" </dev/null >>"$log" 2>&1 &&
+       grep -q '^threadpool-timers: ok' "$log"; then
+      pass "Threadpool timers $arch: relative rearm, absolute transitions, periodic expiry and cancellation"
+    else
+      fail "Threadpool timers $arch"; tail -n 8 "$log"
+    fi
   done
 else fail "MSync boot failed (see below)"; tail -n 5 "$WORK/msync.log"; fi
 
