@@ -207,6 +207,11 @@ the program. Unlimited stops size-based eviction and can fill the disk. It does 
 macOS' own Metal caches or vkd3d-proton's separate Direct3D 12 cache. Changing a limit does
 not clear the caches.
 
+KosmicKrisp can reuse translated shaders across compatible driver builds. The first launch
+with this cache format, a changed shader compiler or different GPU settings can still need
+new translations. Keep the existing caches: Metal can reuse its own pipeline archives even
+then. A game's shader preparation screen may still appear while it creates pipelines.
+
 Older backends use the last finite size in place of Unlimited and may still enforce their
 own limits. Explicit environment variables override the controls.
 The list refreshes every 15 seconds while the prefix runs, on exit and on request. Quit the

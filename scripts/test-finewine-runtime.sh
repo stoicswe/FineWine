@@ -2819,6 +2819,9 @@ elif clang -O1 -Wno-missing-braces -I"$VKH" -I"$SRC/include" -I"$WORK" -o "$WORK
     if [ "$name" = kk ]; then
       out="$(MESA_SHADER_CACHE_DIR="$WORK" FW_KK_PIPELINE_ARCHIVE_DIR=0 "$WORK/shader-activity" "$lib" kk stress 2>&1)"
       case "$out" in *"fwcount: ok"*) ;; *) bad="$bad hot-cache"; echo "$out" | tail -n 6 ;; esac
+      if ! out="$("$REPO/tests/kosmickrisp/disk-cache.sh" "$WORK/shader-activity" "$lib" 2>&1)"; then
+        bad="$bad disk-cache"; echo "$out" | tail -n 10
+      fi
     fi
     label="MoltenVK"; [ "$name" = kk ] && label="KosmicKrisp"
     if [ -z "$bad" ]; then pass "$label counts each Metal library, specialization and pipeline state it compiles, and not its own or cached ones; it works unchanged without the counter"

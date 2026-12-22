@@ -2335,9 +2335,9 @@ Each patch says how it was checked; all four are FineWine's own.
   are left to Metal's compiler; one DS2 shader had become 5 MB of MSL.
 - `0044-kk-compiled-shaders-are-kept-in-mesa-s-disk-cache.patch`: FineWine's own. Mesa's disk
   cache ("kosmickrisp") plus the device's in-memory pipeline cache (vkd3d-proton passes no
-  VkPipelineCache), so a game's next start skips the NIR and MSL work. Keyed by the driver
-  build, driconf/workaround settings, `FW_KK_UNROLL_LIMIT`, `FW_KK_PACK_MSL` (since 0046/0047 also
-  `FW_KK_CUSTOM_BORDER_LIMIT`, `FW_KK_NULL_TEXTURES`) and the GPU; a new driver build starts cold.
+  VkPipelineCache), so a game's next start skips the NIR and MSL work. Keyed by the shader
+  compatibility ID (0058), driconf/workaround settings, `FW_KK_UNROLL_LIMIT`, `FW_KK_PACK_MSL`
+  (since 0046/0047 also `FW_KK_CUSTOM_BORDER_LIMIT`, `FW_KK_NULL_TEXTURES`) and the GPU.
   `FW_KK_DISK_CACHE=0` turns it off.
 - `0045-kk-compile-statistics-in-the-driver-log.patch`: FineWine's own, for measuring. With
   `FW_KK_COMPILE_STATS=1` the driver log gets one line per 10 s of compiling: count, summed
@@ -2411,6 +2411,13 @@ Each patch says how it was checked; all four are FineWine's own.
   query uses the original byte length; a cache write still emits the original text. Stages
   retain independent lifetimes. `FW_KK_PACK_MSL=0` still keeps plain text. Tests:
   `tests/kosmickrisp/msl-packing.c` and `tests/moltenvk/shader-activity.c` (`kk stress`).
+- `0058`: Mesa's private disk cache survives a compatible driver rebuild. The key includes
+  the Mesa revision, SPIRV-Tools version, patched compiler and serialization sources, shader
+  record size, GPU family, MSL version and forced robustness. The Vulkan UUIDs still change
+  with the driver build. Cover new code-generating inputs in `kk_disk_cache_abi.py` or bump
+  `finewine-kk-v1` for incompatible changes outside those inputs. Debug logs and
+  `FW_KK_COMPILE_STATS=1` show the ABI and final key. Run `tests/kosmickrisp/disk-cache.sh
+  <shader-activity> <driver> [compatible rebuild]` to check first-use hits in fresh processes.
 
 ## `vkd3d-proton/` — Direct3D 12 on KosmicKrisp
 
