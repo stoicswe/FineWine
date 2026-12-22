@@ -267,6 +267,12 @@ else
   fi
   # Reuse private and mapped code addresses, and enforce the permissions seen by the guest.
   if "$MINGW" -O1 -o "$WORK/code-remap.exe" "$REPO/tests/runtime/code-remap.c" >"$WORK/code-remap-build.log" 2>&1; then
+    out="$("$RT/bin/wine" "$WORK/code-remap.exe" --checked-reads </dev/null 2>"$WORK/checked-reads.log" | tr -d '\r' | tail -n 1)"
+    if [ "$out" = "checked-reads: ok" ]; then
+      pass "x64: checked mixed reads enforce widths, page rights and copy-out fault recovery"
+    else
+      fail "x64 checked mixed reads: $out"; tail -n 3 "$WORK/checked-reads.log"
+    fi
     for smc in default full; do
       log="$WORK/code-remap-$smc.log"
       out="$(if [ "$smc" = full ]; then export FEX_SMCCHECKS=full; fi

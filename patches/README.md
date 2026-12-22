@@ -542,6 +542,7 @@ Doc numbers below refer to [`docs/project-information/`](../docs/project-informa
 | `0179` | ntdll: skip repeated resets of the idle absolute threadpool timer | FineWine |
 | `0180` | winemac, server: confine the pointer to the focused game and restore its lock on click | FineWine |
 | `0181` | winemac: size a full-screen Space independently of the desktop menu bar | FineWine |
+| `0182` | ntdll: promote interleaved mixed-page reads and avoid per-hit signal-mask calls on Apple silicon | FineWine |
 
 Not in the folder: `0089` (never used), `0104` and `0125` (dropped, upstream in Wine 12).
 
@@ -1419,6 +1420,23 @@ input-method ones:
   the desktop menu bar can be taller than the area above a full-screen Space. Use the same
   inset whether the bar is visible or hidden so the picture reaches the right and bottom
   edges. `tests/runtime/fullscreen.c` checks the window against the advertised screen.
+- `0182-ntdll-accelerate-checked-mixed-page-reads.patch`: on Apple silicon, a hot x64 load
+  can still fault if its 4 KiB page shares a 16 KiB host page with an inaccessible neighbour.
+  Keep four recent instruction addresses per set so interleaved loads reach FEX's promotion
+  threshold. A checked load revalidates the page and access mask under a reader pin. If Wine
+  interrupts the pinned instructions, it releases the pin and resumes at the miss return, not
+  the interrupted load. Only after unpinning does Wine copy the value to the caller.
+
+  Run `tests/runtime/code-remap.c` with no arguments for FEX promotion and suspension and
+  with `--checked-reads` for invalid output buffers, permissions, split reads and load widths.
+  `scripts/bench-finewine-runtime.sh` includes `tests/runtime/bench-mixed-read.c` in its x64
+  column. On a 16 GB M5, seven alternating pairs of runs with the same 3.5.2 runtime and
+  rebuilt Unix ntdll (patches through 0179 vs. that baseline plus 0182) gave these medians
+  for 262,144 reads after warming up, in ms: ordinary byte 0.060 → 0.060, mixed byte
+  116.755 → 5.288, mixed unaligned vector 117.125 → 5.706, 16 interleaved mixed sites
+  430.095 → 5.451. MSync, zero pages and compact block records were on; mixed statistics
+  were off. These are loop times, not game frame times. For a separate diagnostic run set
+  `FINEWINE_MIXED_STATS=1` and compare `read`, `hot`, `hit` and `hit128` on the same workload.
 
 Dropped in the move to Wine 12.0-rc1 because upstream has them (doc 54): `0104` (msi: x64 custom
 actions in an x64/ARM64EC custom action server on ARM64; upstream a1e2ee08) and `0125` (win32u:
