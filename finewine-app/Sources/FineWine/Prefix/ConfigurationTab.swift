@@ -535,8 +535,7 @@ struct ConfigurationTab: View {
 
             ShaderOverlayCard(showsScope: true)
 
-            ShaderCacheCard(prefix: prefix, settings: $draft,
-                            supportsLimits: selectedRuntime?.supportsShaderCacheLimits == true)
+            ShaderCacheCard(prefix: prefix, settings: $draft, runtime: selectedRuntime)
                 .id(prefix.id)
             }
 
@@ -1010,7 +1009,7 @@ struct ShaderCacheCard: View {
     @ObservedObject private var l10n = LanguageManager.shared
     let prefix: Prefix
     @Binding var settings: PrefixSettings
-    let supportsLimits: Bool
+    let runtime: WineRuntime?
     @AppStorage(ShaderPreparation.cacheLimitsKey) private var storedLimits = Data()
     @State private var refresh = 0
     @State private var entries: [ShaderCaches.Entry]?
@@ -1035,22 +1034,31 @@ struct ShaderCacheCard: View {
     var body: some View {
         let defaults = ShaderPreparation.cacheLimits(from: storedLimits)
         let limits = settings.shaderCacheLimits(defaults: defaults)
+        let dxmt = (runtime?.effectiveGraphicsBackend(for: settings.graphicsBackend) ?? settings.graphicsBackend) == .dxmt
+        let kk = settings.vulkanDriver == .kosmickrisp
+        let dxmtLimits = dxmt && runtime?.supportsDXMTArchiveLimits == true
+        let kkLimits = kk && runtime?.supportsShaderCacheLimits == true
+        let legacy = (dxmt && !dxmtLimits) || (kk && !kkLimits)
         Card(title: l10n.tr("shadercache.card"), symbol: "cpu", footnote: l10n.tr("shadercache.footnote")) {
-            if settings.vulkanDriver == .kosmickrisp || !limits.isValid {
-                ShaderCacheLimitRow(label: l10n.tr("shadercache.archive_limit"), limit: $settings.pipelineArchiveLimit,
-                                    supportsLimits: supportsLimits, useDefault: $settings.useGlobalPipelineArchiveLimit,
-                                    defaultLimit: defaults.archive)
-                    .disabled(!settings.metalPipelineArchive && limits.archive.gib != nil)
-                ShaderCacheLimitRow(label: l10n.tr("shadercache.mesa_limit"), limit: $settings.mesaShaderLimit,
-                                    supportsLimits: supportsLimits, useDefault: $settings.useGlobalMesaShaderLimit,
-                                    defaultLimit: defaults.mesa)
+            if dxmt || kk || !limits.isValid {
+                if dxmt || kk || limits.archive.gib == nil {
+                    ShaderCacheLimitRow(label: l10n.tr("shadercache.archive_limit"), limit: $settings.pipelineArchiveLimit,
+                                        supportsLimits: dxmtLimits || kkLimits, useDefault: $settings.useGlobalPipelineArchiveLimit,
+                                        defaultLimit: defaults.archive)
+                        .disabled(!settings.metalPipelineArchive && limits.archive.gib != nil)
+                }
+                if kk || limits.mesa.gib == nil {
+                    ShaderCacheLimitRow(label: l10n.tr("shadercache.mesa_limit"), limit: $settings.mesaShaderLimit,
+                                        supportsLimits: kkLimits, useDefault: $settings.useGlobalMesaShaderLimit,
+                                        defaultLimit: defaults.mesa)
+                }
                 if !limits.isValid {
                     Text(l10n.tr("validation.shader_cache_limit", String(ShaderCacheLimit.maximumGiB)))
                         .font(.footnote).foregroundStyle(.orange)
                 }
                 Text(l10n.tr("shadercache.inherit"))
                     .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Text(l10n.tr(supportsLimits ? "shadercache.limits" : "shadercache.legacy"))
+                Text(l10n.tr(legacy ? "shadercache.legacy" : "shadercache.limits"))
                     .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Divider()
             }

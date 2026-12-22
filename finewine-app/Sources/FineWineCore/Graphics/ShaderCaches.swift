@@ -31,7 +31,8 @@ public struct ShaderCacheLimits: Codable, Equatable, Sendable {
 /// Several things keep them. Metal keeps what it compiled per program that draws, by the
 /// identity of the program, which for everything a FineWine runtime starts is one of its
 /// loaders: these caches are shared by every prefix. DXMT (Direct3D 10 and 11) keeps one per
-/// executable name. DXVK (Direct3D 9 on Vulkan) keeps one per executable, in the prefix when
+/// executable name and a separate pipeline archive per prefix (DXMT patch 0022).
+/// DXVK (Direct3D 9 on Vulkan) keeps one per executable, in the prefix when
 /// FineWine starts it and, as DXVK does by itself, next to the executable otherwise. mtld3d
 /// (Direct3D 9 on Metal) keeps `mtld3d_shaders.bin` next to the executable, with no setting to
 /// move it. vkd3d-proton (Direct3D 12 on KosmicKrisp) keeps one file per program name, in the

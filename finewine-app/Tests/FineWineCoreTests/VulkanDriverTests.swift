@@ -580,6 +580,73 @@ final class VulkanDriverTests: XCTestCase {
         XCTAssertEqual(ShaderPreparation.cacheLimits, ShaderCacheLimits())
     }
 
+    func testDXMTArchiveUsesTheEffectiveMetalLimitWithAndWithoutKosmicKrisp() throws {
+        let name = "dxmt-limits-\(UUID().uuidString)"
+        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
+        let saved = ShaderPreparation.defaults
+        ShaderPreparation.defaults = suite
+        defer { ShaderPreparation.defaults = saved; suite.removePersistentDomain(forName: name) }
+
+        let dxmt = LaunchPlanner.dxmtPipelineArchiveSizeVariable
+        let kk = LaunchPlanner.pipelineArchiveSizeVariable
+        let mesa = LaunchPlanner.mesaCacheSizeVariable
+        var limits = ShaderCacheLimits()
+        limits.archive = ShaderCacheLimit(gib: 12)
+        limits.mesa = ShaderCacheLimit(gib: 5)
+        ShaderPreparation.cacheLimits = limits
+
+        var f = Fixture(kosmicKrisp: false)
+        f.prefix.metadata.settings.graphicsBackend = .dxmt
+        let initial = f.planner().environment()
+        XCTAssertEqual(initial[dxmt], "12288")
+        XCTAssertNil(initial[kk])
+        XCTAssertNil(initial[mesa])
+        limits.archive.unlimited = true
+        ShaderPreparation.cacheLimits = limits
+        XCTAssertEqual(f.planner().environment()[dxmt], "12288", "older DXMT uses the finite fallback")
+        f.runtime.manifest.graphics["dxmt"]?.shaderCacheLimits = true
+        XCTAssertEqual(f.planner().environment()[dxmt], "0")
+        f.prefix.metadata.settings.pipelineArchiveLimit = ShaderCacheLimit(gib: 3)
+        XCTAssertEqual(f.planner().environment()[dxmt], "3072")
+        f.prefix.metadata.settings.useGlobalPipelineArchiveLimit = true
+        let planner = f.planner()
+        XCTAssertEqual(planner.environment()[dxmt], "0")
+        limits.archive = ShaderCacheLimit(gib: 9)
+        ShaderPreparation.cacheLimits = limits
+        XCTAssertEqual(planner.environment()[dxmt], "9216")
+        XCTAssertEqual(f.prefix.metadata.settings.pipelineArchiveLimit.gib, 3)
+        XCTAssertEqual(planner.environment(extra: [EnvironmentVariable(name: dxmt, value: "64")])[dxmt], "64")
+
+        var both = Fixture()
+        both.prefix.metadata.settings.graphicsBackend = .dxmt
+        both.prefix.metadata.settings.vulkanDriver = .kosmickrisp
+        both.runtime.manifest.graphics[WineRuntime.kosmicKrispKey]?.shaderCacheLimits = true
+        let inherited = both.planner().environment()
+        XCTAssertEqual(inherited[dxmt], "9216")
+        XCTAssertEqual(inherited[kk], "9216")
+        XCTAssertEqual(inherited[mesa], "5G")
+        XCTAssertNotEqual(inherited[LaunchPlanner.dxmtPipelineArchiveVariable], inherited[LaunchPlanner.pipelineArchiveVariable])
+        both.prefix.metadata.settings.pipelineArchiveLimit = ShaderCacheLimit(gib: 4)
+        both.prefix.metadata.settings.pipelineArchiveLimit.unlimited = true
+        let mixed = both.planner().environment()
+        XCTAssertEqual(mixed[dxmt], "4096")
+        XCTAssertEqual(mixed[kk], "0")
+        both.runtime.manifest.graphics["dxmt"]?.shaderCacheLimits = true
+        let custom = both.planner().environment()
+        XCTAssertEqual(custom[dxmt], "0")
+        XCTAssertEqual(custom[kk], "0")
+        XCTAssertEqual(custom[mesa], "5G")
+        XCTAssertNil(custom["FW_DXMT_PIPELINE_ARCHIVE_MAX_FILES"])
+        both.prefix.metadata.settings.metalPipelineArchive = false
+        let off = both.planner().environment()
+        XCTAssertNil(off[dxmt])
+        XCTAssertNil(off[kk])
+        XCTAssertEqual(off[mesa], "5G")
+        both.prefix.metadata.settings.metalPipelineArchive = true
+        both.prefix.metadata.settings.graphicsBackend = .wined3d
+        XCTAssertNil(both.planner().environment()[dxmt])
+    }
+
     func testShaderBudgetsFollowTheDriverAndDoNotClearOtherCaches() throws {
         var f = Fixture()
         var settings = try decoded("{}")

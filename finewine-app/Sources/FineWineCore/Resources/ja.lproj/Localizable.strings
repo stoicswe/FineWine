@@ -885,7 +885,7 @@
 "tag_color.gray" = "グレイ";
 
 "config.pipeline_archive_title" = "コンパイル済みシェーダーをプレフィックスに保存";
-"config.pipeline_archive_desc" = "KosmicKrisp が作ったシェーダーの GPU コードをこのプレフィックスに保存し、次回の起動時には再コンパイルせずにそこから読み込みます。KosmicKrisp で動くプログラムだけが使います。";
+"config.pipeline_archive_desc" = "DXMT と KosmicKrisp はコンパイル済みのパイプラインをこのプレフィックスに個別に保存し、次回の起動時に再利用します。Metal の容量上限は各アーカイブに適用されます。";
 "config.tune_compile_title" = "シェーダーのコンパイルをこの Mac に合わせる";
 "config.tune_compile_desc" = "Metal はこの Mac で使えるだけのコンパイラスレッドを使い、Unreal Engine のゲームは事前のシェーダーコンパイルを %@ スレッド（パフォーマンスコアごとに 1 つ）で行います。";
 "config.skip_unreal_setup_title" = "Unreal Engine のシェーダー準備を省く";
@@ -899,7 +899,7 @@
 "shadercache.presets" = "プリセットを選択";
 "shadercache.unlimited" = "無制限";
 "shadercache.limits" = "整数を入力するかプリセットを選択します。上限はそれぞれプログラムの再起動後に適用されます。無制限にするとディスクの空き容量がなくなる場合があります。";
-"shadercache.legacy" = "このランタイムでは容量を直接入力します。Metal アーカイブのファイル数にも制限がある場合があります。";
+"shadercache.legacy" = "「無制限」を選んでも、古いバックエンドでは最後に指定した容量が使われます。";
 "shadercache.shared_running" = "共有キャッシュを消去するには、すべてのプレフィックスのプログラムを終了してください。";
 "validation.shader_cache_limit" = "各シェーダーキャッシュに 1〜%@ GiB の整数を入力してください。";
 "shadercache.footnote" = "キャッシュを削除しても失うのは時間だけです。次にゲームが必要としたときに再コンパイルされます。";
@@ -916,7 +916,7 @@
 "shadercache.kind.kosmicKrispShaders" = "KosmicKrisp シェーダーキャッシュ";
 "shadercache.kind.vkd3dProton" = "vkd3d-proton（Direct3D 12）";
 "shadercache.kind.dxvk" = "DXVK（Direct3D 9）";
-"shadercache.kind.dxmt" = "DXMT と Metal（プログラムごと）";
+"shadercache.kind.dxmt" = "DXMT と Metal";
 "shadercache.kind.mtld3d" = "mtld3d（Direct3D 9）";
 "shadercache.kind.glDirect" = "GLDirect（OpenGL）";
 "shadercache.kind.metal" = "Metal";

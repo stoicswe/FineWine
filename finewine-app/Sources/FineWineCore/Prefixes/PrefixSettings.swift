@@ -441,10 +441,8 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
     /// them; they do nothing unless a driver registers some. Off gives upstream Wine's behaviour
     /// (registered, never called), for a game whose anti-cheat does worse with them.
     public var aceKernelCallbacks: Bool = true
-    /// Keep the GPU code of the pipelines KosmicKrisp builds in an archive in the prefix
-    /// (KosmicKrisp patch 0036, `FW_KK_PIPELINE_ARCHIVE_DIR`), so that the next start finds it
-    /// there instead of having Metal compile it again. Beside Metal's own cache, which is shared
-    /// and limited. Only programs on KosmicKrisp use it. Cleared with the prefix's shader caches.
+    /// DXMT and KosmicKrisp store separate Metal pipeline archives in this prefix.
+    /// The same size setting applies to each, independently of macOS' shared cache.
     public var metalPipelineArchive: Bool = true
     /// Keep the last manual values when switching back to Default. Editing either
     /// value (including a preset or Unlimited) makes just that limit independent.

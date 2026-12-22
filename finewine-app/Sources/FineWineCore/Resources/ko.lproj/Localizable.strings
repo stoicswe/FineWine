@@ -885,7 +885,7 @@
 "tag_color.gray" = "회색";
 
 "config.pipeline_archive_title" = "컴파일된 셰이더를 프리픽스에 보관";
-"config.pipeline_archive_desc" = "KosmicKrisp가 만든 셰이더의 GPU 코드를 이 프리픽스에 저장해, 다음 실행 때 다시 컴파일하지 않고 그대로 씁니다. KosmicKrisp에서 실행되는 프로그램만 사용합니다.";
+"config.pipeline_archive_desc" = "DXMT와 KosmicKrisp는 컴파일된 파이프라인을 이 프리픽스에 각각 저장해 다음 실행 때 재사용합니다. Metal 용량 한도는 각 아카이브에 별도로 적용됩니다.";
 "config.tune_compile_title" = "셰이더 컴파일을 이 Mac에 맞추기";
 "config.tune_compile_desc" = "Metal은 이 Mac이 허용하는 만큼 컴파일러 스레드를 쓰고, Unreal Engine 게임은 미리 하는 셰이더 컴파일에 %@개 스레드(성능 코어마다 하나)를 씁니다.";
 "config.skip_unreal_setup_title" = "Unreal Engine 셰이더 준비 건너뛰기";
@@ -899,7 +899,7 @@
 "shadercache.presets" = "프리셋 선택";
 "shadercache.unlimited" = "무제한";
 "shadercache.limits" = "정수를 입력하거나 프리셋을 선택하세요. 프로그램을 다시 시작하면 한도가 각각 적용됩니다. 무제한으로 설정하면 디스크가 가득 찰 수 있습니다.";
-"shadercache.legacy" = "이 런타임에서는 용량을 직접 입력하세요. Metal 아카이브 파일 수에도 제한이 있을 수 있습니다.";
+"shadercache.legacy" = "무제한을 선택해도 이전 버전의 백엔드는 마지막으로 지정한 용량을 사용합니다.";
 "shadercache.shared_running" = "공유 캐시를 지우려면 모든 프리픽스의 프로그램을 종료하세요.";
 "validation.shader_cache_limit" = "각 셰이더 캐시에 1~%@ GiB 사이의 정수를 입력하세요.";
 "shadercache.footnote" = "캐시를 지워도 잃는 것은 시간뿐입니다. 게임이 다음에 필요할 때 다시 컴파일합니다.";
@@ -916,7 +916,7 @@
 "shadercache.kind.kosmicKrispShaders" = "KosmicKrisp 셰이더 캐시";
 "shadercache.kind.vkd3dProton" = "vkd3d-proton (Direct3D 12)";
 "shadercache.kind.dxvk" = "DXVK (Direct3D 9)";
-"shadercache.kind.dxmt" = "DXMT 및 Metal (프로그램별)";
+"shadercache.kind.dxmt" = "DXMT 및 Metal";
 "shadercache.kind.mtld3d" = "mtld3d (Direct3D 9)";
 "shadercache.kind.glDirect" = "GLDirect (OpenGL)";
 "shadercache.kind.metal" = "Metal";

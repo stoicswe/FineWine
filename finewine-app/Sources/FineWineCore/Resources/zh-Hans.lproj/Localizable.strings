@@ -885,7 +885,7 @@
 "tag_color.gray" = "灰色";
 
 "config.pipeline_archive_title" = "在前缀中保留已编译的着色器";
-"config.pipeline_archive_desc" = "KosmicKrisp 会把它构建的着色器的 GPU 代码保存在此前缀中，下次启动时直接使用，无需重新编译。仅在 KosmicKrisp 上运行的程序会用到。";
+"config.pipeline_archive_desc" = "DXMT 和 KosmicKrisp 会分别在此容器中保存已编译的管线，供下次启动时复用。Metal 容量上限对两份归档分别生效。";
 "config.tune_compile_title" = "让着色器编译适配这台 Mac";
 "config.tune_compile_desc" = "Metal 可使用这台 Mac 允许的最多编译线程；Unreal Engine 游戏预先编译着色器时使用 %@ 个线程（每个性能核心一个）。";
 "config.skip_unreal_setup_title" = "跳过 Unreal Engine 着色器准备";
@@ -899,7 +899,7 @@
 "shadercache.presets" = "选择预设容量";
 "shadercache.unlimited" = "无限制";
 "shadercache.limits" = "输入整数或选择预设。两项上限独立计算，重启程序后生效。选择“无限制”可能占满磁盘。";
-"shadercache.legacy" = "此运行时只支持输入容量，Metal 归档可能仍有文件数限制。";
+"shadercache.legacy" = "选择“无限制”时，旧版图形后端仍使用上次设置的数值。";
 "shadercache.shared_running" = "请先退出所有容器中的程序，再清除共享缓存。";
 "validation.shader_cache_limit" = "请为每个着色器缓存输入 1 到 %@ 之间的整数（GiB）。";
 "shadercache.footnote" = "删除缓存只会花费时间：游戏下次需要时会重新编译着色器。";
@@ -916,7 +916,7 @@
 "shadercache.kind.kosmicKrispShaders" = "KosmicKrisp 着色器缓存";
 "shadercache.kind.vkd3dProton" = "vkd3d-proton（Direct3D 12）";
 "shadercache.kind.dxvk" = "DXVK（Direct3D 9）";
-"shadercache.kind.dxmt" = "DXMT 与 Metal（按程序）";
+"shadercache.kind.dxmt" = "DXMT 与 Metal";
 "shadercache.kind.mtld3d" = "mtld3d（Direct3D 9）";
 "shadercache.kind.glDirect" = "GLDirect（OpenGL）";
 "shadercache.kind.metal" = "Metal";

@@ -986,7 +986,7 @@
 "tag_color.gray" = "Grey";
 
 "config.pipeline_archive_title" = "Keep compiled shaders in the prefix";
-"config.pipeline_archive_desc" = "KosmicKrisp saves the GPU code of the shaders it builds in this prefix, so the next start finds it there instead of compiling again. Only programs on KosmicKrisp use it.";
+"config.pipeline_archive_desc" = "DXMT and KosmicKrisp each save compiled pipelines in this prefix for reuse on the next launch. The Metal limit applies separately to each archive.";
 "config.tune_compile_title" = "Fit shader compilation to this Mac";
 "config.tune_compile_desc" = "Metal may use as many compiler threads as this Mac allows, and Unreal Engine games compile their shaders ahead of time with %@ threads, one per performance core.";
 "config.skip_unreal_setup_title" = "Skip Unreal Engine shader setup";
@@ -1007,7 +1007,7 @@
 "shadercache.presets" = "Choose a preset";
 "shadercache.unlimited" = "Unlimited";
 "shadercache.limits" = "Enter a whole number or choose a preset. Each limit applies separately after restart. Unlimited allows the cache to fill the disk.";
-"shadercache.legacy" = "This runtime uses the entered sizes and may also limit the number of Metal archives.";
+"shadercache.legacy" = "Older backends use the last numeric size when Unlimited is selected.";
 "shadercache.shared_running" = "Quit programs in all prefixes before clearing shared caches.";
 "validation.shader_cache_limit" = "Enter a whole number from 1 to %@ GiB for each shader cache.";
 "shadercache.footnote" = "Removing a cache only costs time: the shaders are compiled again the next time a game needs them.";
@@ -1024,7 +1024,7 @@
 "shadercache.kind.kosmicKrispShaders" = "KosmicKrisp shader cache";
 "shadercache.kind.vkd3dProton" = "vkd3d-proton (Direct3D 12)";
 "shadercache.kind.dxvk" = "DXVK (Direct3D 9)";
-"shadercache.kind.dxmt" = "DXMT and Metal, per program";
+"shadercache.kind.dxmt" = "DXMT and Metal";
 "shadercache.kind.mtld3d" = "mtld3d (Direct3D 9)";
 "shadercache.kind.glDirect" = "GLDirect (OpenGL)";
 "shadercache.kind.metal" = "Metal";

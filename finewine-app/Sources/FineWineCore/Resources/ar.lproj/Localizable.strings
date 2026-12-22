@@ -878,7 +878,7 @@
 "tag_color.gray" = "رمادي";
 
 "config.pipeline_archive_title" = "الاحتفاظ بالمظللات المجمّعة (Shaders) في الحاوية";
-"config.pipeline_archive_desc" = "يحفظ KosmicKrisp شيفرة GPU للمظللات التي يبنيها في هذه الحاوية، فيجدها التشغيل التالي جاهزة بدل تجميعها من جديد. تستخدمه البرامج التي تعمل على KosmicKrisp فقط.";
+"config.pipeline_archive_desc" = "يحفظ كل من DXMT وKosmicKrisp مسارات المعالجة المجمّعة في هذه الحاوية لإعادة استخدامها عند التشغيل التالي. ينطبق حد Metal على كل أرشيف على حدة.";
 "config.tune_compile_title" = "مواءمة تجميع المظللات مع هذا الـ Mac";
 "config.tune_compile_desc" = "يستخدم Metal أكبر عدد ممكن من خيوط التجميع يسمح به هذا الـ Mac، وتُجمَّع مظللات ألعاب Unreal Engine مسبقًا بعدد %@ من الخيوط، خيط لكل نواة أداء.";
 "config.skip_unreal_setup_title" = "تخطي تجهيز مظللات ألعاب Unreal Engine";
@@ -892,7 +892,7 @@
 "shadercache.presets" = "اختيار حجم جاهز";
 "shadercache.unlimited" = "بلا حد";
 "shadercache.limits" = "أدخل عددًا صحيحًا أو اختر حجمًا جاهزًا. يُطبّق كل حد على حدة بعد إعادة تشغيل البرنامج. قد يمتلئ القرص عند اختيار «بلا حد».";
-"shadercache.legacy" = "تستخدم بيئة التشغيل هذه الأحجام المُدخلة وقد تحد أيضًا من عدد ملفات أرشيف Metal.";
+"shadercache.legacy" = "عند اختيار «بلا حدود»، تستخدم المحركات القديمة آخر حجم رقمي تم تحديده.";
 "shadercache.shared_running" = "أغلق البرامج في جميع الحاويات قبل مسح الذاكرة المؤقتة المشتركة.";
 "validation.shader_cache_limit" = "أدخل عددًا صحيحًا من 1 إلى %@ GiB لكل ذاكرة تخزين مؤقت للمظللات.";
 "shadercache.footnote" = "حذف ذاكرة تخزين مؤقت لا يكلف إلا الوقت: تُجمَّع المظللات من جديد عندما تحتاجها اللعبة.";
@@ -909,7 +909,7 @@
 "shadercache.kind.kosmicKrispShaders" = "ذاكرة تخزين التظليل المؤقتة لـ KosmicKrisp";
 "shadercache.kind.vkd3dProton" = "vkd3d-proton (Direct3D 12)";
 "shadercache.kind.dxvk" = "DXVK (Direct3D 9)";
-"shadercache.kind.dxmt" = "DXMT و Metal، لكل برنامج";
+"shadercache.kind.dxmt" = "DXMT وMetal";
 "shadercache.kind.mtld3d" = "mtld3d (Direct3D 9)";
 "shadercache.kind.glDirect" = "GLDirect (OpenGL)";
 "shadercache.kind.metal" = "Metal";
