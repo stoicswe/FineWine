@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /* Link with the prepared Mesa mtl_compiler.m.o, Metal, Foundation and zlib.
- * Usage: pipe-archive write|read|gate|batch|burst|recover|seed|replay|mixed|stale scratch-directory MiB
+ * Usage: pipe-archive write|read|gate|batch|burst|recover|seed|replay|mixed|stale|idle|large scratch-directory MiB
  * Use a fresh directory for write, gate, batch or seed. Run burst and recover
  * twice each, with a fresh unlimited directory per pair. For deduplication, run seed,
  * replay, mixed, replay, stale, replay in separate processes against the same
@@ -161,7 +161,7 @@ rotate_indexes(NSString *dir, NSArray<NSString *> *files)
 int
 main(int argc, char **argv)
 {
-   require(argc == 4, "usage: pipe-archive write|read|gate|batch|burst|recover|seed|replay|mixed|stale scratch-directory MiB");
+   require(argc == 4, "usage: pipe-archive write|read|gate|batch|burst|recover|seed|replay|mixed|stale|idle|large scratch-directory MiB");
    bool write = !strcmp(argv[1], "write");
    bool gate = !strcmp(argv[1], "gate");
    bool batch = !strcmp(argv[1], "batch");
@@ -171,9 +171,15 @@ main(int argc, char **argv)
    bool replay = !strcmp(argv[1], "replay");
    bool mixed = !strcmp(argv[1], "mixed");
    bool stale = !strcmp(argv[1], "stale");
-   require(write || gate || batch || burst || recover || seed || replay || mixed || stale ||
+   bool idle = !strcmp(argv[1], "idle");
+   bool large = !strcmp(argv[1], "large");
+   require(write || gate || batch || burst || recover || seed || replay || mixed || stale || idle || large ||
            !strcmp(argv[1], "read"), "invalid mode");
-   if (burst || recover)
+   if (idle) {
+      setenv("FW_KK_PIPELINE_ARCHIVE_FLUSH_S", "2", 1);
+      setenv("FW_KK_PIPELINE_ARCHIVE_IDLE_S", "1", 1);
+   }
+   if (burst || recover || large)
       setenv("FW_KK_PIPELINE_ARCHIVE_FLUSH_S", "120", 1);
    if (gate || batch) {
       drain_timed_out = dispatch_semaphore_create(0);
@@ -356,6 +362,54 @@ main(int argc, char **argv)
             require(bytes == count * sizeof(uint64_t), "burst checkpoint key count mismatch");
          } else {
             require([previous isEqualToSet:saved], "burst replay wrote more chunks");
+         }
+      } else if (idle || large) {
+         /* Release all shader, PSO and compiler references before revisiting.
+          * A hot cache hit must not hide a missing archive lookup. Hold one
+          * build across the large run to force a single oversized batch. */
+         const unsigned count = large ? 520 : 16;
+         if (!previous.count) {
+            if (large)
+               mtl_fw_build_begin();
+            for (unsigned i = 0; i < count; i++) {
+               @autoreleasepool { compile(compiler, i); }
+            }
+            compile_render(compiler, MTLPixelFormatRGBA8Unorm);
+            if (large) {
+               mtl_fw_build_end();
+            } else {
+               for (unsigned i = 0; i < 160 && !chunks(dir).count; i++) {
+                  @autoreleasepool { usleep(50000); }
+               }
+               require(chunks(dir).count == 1, "no automatic idle checkpoint");
+            }
+            mtl_fw_pipeline_archive_write(); /* also fences the background publisher */
+            require(chunks(dir).count == 1, "expected a single initial checkpoint");
+         }
+         [(id)compiler release];
+         compiler = mtl_new_compiler((mtl_device *)dev);
+         require(compiler != NULL, "could not recreate compiler");
+         NSSet *saved = chunks(dir);
+         uint64_t before = finewine_shader_activity.started;
+         uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+         dispatch_apply(4, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t worker) {
+            for (unsigned i = (unsigned)worker; i < count; i += 4) {
+               @autoreleasepool { compile_and_check(compiler, dev, i); }
+            }
+         });
+         compile_render(compiler, MTLPixelFormatRGBA8Unorm);
+         printf("%s: %u requests, %llu compiler calls on revisit, %.2f ms including dispatch/readback\n",
+                argv[1], count + 1, finewine_shader_activity.started - before,
+                (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start) / 1e6);
+         mtl_fw_pipeline_archive_write();
+         require(finewine_shader_activity.started == before && [saved isEqualToSet:chunks(dir)],
+                 "revisiting archived pipelines triggered compilation or publication");
+         if (!previous.count) {
+            compile_render(compiler, MTLPixelFormatBGRA8Unorm);
+            compile_and_check(compiler, dev, count);
+            mtl_fw_pipeline_archive_write();
+            require(finewine_shader_activity.finished == before + 2 && chunks(dir).count == 2,
+                    "new render format or new shader was incorrectly reused");
          }
       } else if (seed || replay || mixed || stale) {
          require(seed ? previous.count == 0 : previous.count > 0, "unexpected initial dedup archive state");

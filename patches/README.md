@@ -543,6 +543,7 @@ Doc numbers below refer to [`docs/project-information/`](../docs/project-informa
 | `0180` | winemac, server: confine the pointer to the focused game and restore its lock on click | FineWine |
 | `0181` | winemac: size a full-screen Space independently of the desktop menu bar | FineWine |
 | `0182` | ntdll: promote interleaved mixed-page reads and avoid per-hit signal-mask calls on Apple silicon | FineWine |
+| `0183` | win32u, winemac, server: recapture on a stationary click and center the hidden fullscreen camera | FineWine |
 
 Not in the folder: `0089` (never used), `0104` and `0125` (dropped, upstream in Wine 12).
 
@@ -1437,6 +1438,15 @@ input-method ones:
   430.095 → 5.451. MSync, zero pages and compact block records were on; mixed statistics
   were off. These are loop times, not game frame times. For a separate diagnostic run set
   `FINEWINE_MIXED_STATS=1` and compare `read`, `hot`, `hit` and `hit128` on the same workload.
+- `0183-winemac-center-the-fullscreen-camera-and-recapture-on-click.patch`: a stationary
+  activation click can arrive before the Mac key window and Wine foreground agree. Retry
+  that click briefly, not a stale rectangle. In a focused fullscreen GPU window, center
+  and detach the hidden Mac pointer while delivering relative motion to the game, even
+  with raw mouse off. Respect narrower clips and explicit release. Rebuild `win32u.so`,
+  `winemac.so` and `wineserver` together. `tests/winemac/run-fullscreen-cursor.sh` and
+  `tests/winemac/run-game-input-source.sh` exercise the policy without taking the real
+  pointer. For a manual check, switch away and back, click without moving or typing,
+  rotate the camera, then open a menu and check that the pointer is free again.
 
 Dropped in the move to Wine 12.0-rc1 because upstream has them (doc 54): `0104` (msi: x64 custom
 actions in an x64/ARM64EC custom action server on ARM64; upstream a1e2ee08) and `0125` (win32u:
@@ -1980,6 +1990,9 @@ user's decision). See [37-kosmickrisp-and-vkd3d-proton.md](../docs/project-infor
 | `0059` | shorten background archive drains and retry as captures accumulate | FineWine |
 | `0060` | skip redundant queue waits when shader workers enable the same atomic64 classes | FineWine |
 | `0061` | keep spatial MetalFX from recording the same unindexed pipelines at each launch | FineWine |
+| `0062` | reuse identical Metal render pipelines across Vulkan state changes | FineWine |
+| `0063` | look up recent checkpoints in the same process and index larger batches | FineWine |
+| `0064` | correlate displayed frame intervals with compiler activity when statistics are enabled | FineWine |
 
 - `0001-kk-transform-feedback.patch`: VK_EXT_transform_feedback, which vkd3d-proton will not
   create a device without ("Lacking support for transform feedback") and Direct3D stream
@@ -2470,6 +2483,30 @@ Each patch says how it was checked; all four are FineWine's own.
   interpolation and game pipelines are unchanged. Run `tests/kosmickrisp/spatial-archive.sh
   <runtime> <x64 d3d12-clear.exe>` on a display that triggers upscaling. It checks the
   backend and scaling logs and compares the cold and warm archives.
+- `0062`: two Vulkan pipelines can differ in depth state but use the same Metal render
+  pipeline. Keep up to 64 successful states per compiler and check library identity,
+  entry names and the Metal descriptor fields before reusing one. `FW_KK_HOT_CACHE=0`
+  disables this path too. `tests/kosmickrisp/render-reuse.c` changes the depth state
+  15 times, then changes a second color attachment that must cause a new build.
+- `0063`: after publishing a checkpoint, also index it for this process. Opening the
+  archive runs outside the build gate and directory lock. The recent list is bounded
+  by 128 chunks, 32,768 keys and 2 GiB of archive file sizes (or a smaller configured
+  budget). Keep the first 512 keys in the original attribute; the optional `.extra`
+  attribute extends coverage to 8,192 per chunk. Metal still checks the descriptor.
+  Missing hints in old archives can still cause compiler calls, even when the compiler
+  finds a binary. Do not delete those archives. In `tests/kosmickrisp/pipeline-archive.m`,
+  run `idle` and `large` twice each, in separate fresh directories with limit `0`.
+  The first run revisits the same pipelines after releasing the compiler, then changes
+  the shader and render format. The second checks replay in a new process.
+- `0064`: `FW_KK_COMPILE_STATS=1` also logs `FineWine shown frames` after about 10 s
+  of displayed intervals per swapchain. Compare repeated camera turns, a pause of at
+  least 60 s in the visible game, the same turns again, then a restart without clearing
+  caches. Compare P99 (nearest ms, 1000+ overflow), maximum and counts over 50/100 ms.
+  Among intervals over 50 ms, `compiler` includes process-wide Metal library or pipeline
+  calls in flight or completed between callbacks; `archive_without_compiler` counts
+  direct hits without that activity. `gate_wait` can overlap either group. These are
+  observations at callback time, not proof that the render thread waited. Test the
+  interval calculation with `tests/kosmickrisp/frame-stats.c`.
 
 ## `vkd3d-proton/` — Direct3D 12 on KosmicKrisp
 
