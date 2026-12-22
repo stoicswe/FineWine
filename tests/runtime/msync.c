@@ -380,6 +380,74 @@ static HANDLE duplicate(HANDLE source, DWORD access)
     return copy;
 }
 
+static void test_wait_any_poll(void)
+{
+    HANDLE first = event(NULL, FALSE, TRUE), second = event(NULL, FALSE, TRUE);
+    HANDLE alias = duplicate(second, SYNCHRONIZE), modify = duplicate(second, EVENT_MODIFY_STATE);
+    HANDLE semaphore = CreateSemaphoreW(NULL, 1, 1, NULL);
+    HANDLE handles[] = {first, alias, second, semaphore};
+    HANDLE bad[] = {first, modify};
+    struct alertable_wait w = {0};
+    DWORD first_result, other_result;
+
+    /* A ready first object must not hide a bad later handle or lose its signal. */
+    require(semaphore != NULL, "CreateSemaphoreW for WaitAny");
+    expect_error("WaitAny checks later access", WaitForMultipleObjects(2, bad, FALSE, 0) == WAIT_FAILED,
+                 ERROR_ACCESS_DENIED);
+    require(CloseHandle(modify), "close modify-only WaitAny handle");
+    expect_error("WaitAny checks later closed handle", WaitForMultipleObjects(2, bad, FALSE, 0) == WAIT_FAILED,
+                 ERROR_INVALID_HANDLE);
+
+    expect("WaitAny consumes only first event", WaitForMultipleObjects(4, handles, FALSE, 0), WAIT_OBJECT_0);
+    expect("WaitAny selects first alias", WaitForMultipleObjects(4, handles, FALSE, 0), WAIT_OBJECT_0 + 1);
+    expect("WaitAny preserves later permit", WaitForMultipleObjects(4, handles, FALSE, 0), WAIT_OBJECT_0 + 3);
+    expect("WaitAny consumed each signal once", WaitForMultipleObjects(4, handles, FALSE, 0), WAIT_TIMEOUT);
+
+    /* MSync checks user APCs before ready objects; the server checks them
+     * afterwards. Match the single-object path and drain both notifications. */
+    signal_event(first);
+    require(QueueUserAPC(apc, GetCurrentThread(), (ULONG_PTR)&w) != 0, "queue control APC");
+    first_result = WaitForSingleObjectEx(first, 0, TRUE);
+    if (first_result != WAIT_IO_COMPLETION) expect("control event first", first_result, WAIT_OBJECT_0);
+    other_result = first_result == WAIT_IO_COMPLETION ? WAIT_OBJECT_0 : WAIT_IO_COMPLETION;
+    expect("control remaining notification", WaitForSingleObjectEx(first, 0, TRUE), other_result);
+    expect("control delivered APC once", w.calls, 1);
+
+    signal_event(first);
+    expect("WaitAll still needs both events", WaitForMultipleObjects(2, handles, TRUE, 0), WAIT_TIMEOUT);
+    require(QueueUserAPC(apc, GetCurrentThread(), (ULONG_PTR)&w) != 0, "queue WaitAny APC");
+    expect("alertable WaitAny matches control", WaitForMultipleObjectsEx(2, handles, FALSE, 0, TRUE), first_result);
+    expect("WaitAny remaining notification", WaitForMultipleObjectsEx(2, handles, FALSE, 0, TRUE), other_result);
+    expect("WaitAny delivered one more APC", w.calls, 2);
+    expect("WaitAny drained both notifications", WaitForMultipleObjectsEx(2, handles, FALSE, 0, TRUE), WAIT_TIMEOUT);
+    CloseHandle(semaphore);
+    CloseHandle(alias);
+    CloseHandle(second);
+    CloseHandle(first);
+}
+
+static void test_wait_any_abandonment(void)
+{
+    struct owner owner = {CreateMutexW(NULL, FALSE, NULL), event(NULL, FALSE, FALSE), event(NULL, FALSE, FALSE)};
+    HANDLE handles[] = {event(NULL, FALSE, FALSE), owner.mutex};
+    HANDLE thread;
+
+    require(owner.mutex != NULL, "CreateMutexW for WaitAny");
+    thread = start(mutex_owner, &owner);
+    wait_for("WaitAny mutex owner readiness", owner.ready);
+    expect("WaitAny mutex still owned", WaitForMultipleObjects(2, handles, FALSE, 0), WAIT_TIMEOUT);
+    signal_event(owner.leave);
+    join("WaitAny abandoning owner exit", thread);
+    expect("WaitAny reports abandoned index", WaitForMultipleObjects(2, handles, FALSE, 0), WAIT_ABANDONED_0 + 1);
+    require(ReleaseMutex(owner.mutex), "release WaitAny abandoned mutex");
+    expect("WaitAny recovered mutex", WaitForMultipleObjects(2, handles, FALSE, 0), WAIT_OBJECT_0 + 1);
+    require(ReleaseMutex(owner.mutex), "release WaitAny recovered mutex");
+    CloseHandle(handles[0]);
+    CloseHandle(owner.leave);
+    CloseHandle(owner.ready);
+    CloseHandle(owner.mutex);
+}
+
 static void test_handle_lifetime_and_access(void)
 {
     HANDLE original = event(NULL, TRUE, TRUE);
@@ -884,6 +952,8 @@ int main(int argc, char **argv)
     test_cross_process();
     test_alertable();
     test_event_modes();
+    test_wait_any_poll();
+    test_wait_any_abandonment();
     test_handle_lifetime_and_access();
     test_recursive_mutex();
     test_semaphore_limit();
