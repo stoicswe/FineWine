@@ -66,7 +66,8 @@
 #      mac-dialogs.c)
 #   6i. with FINEWINE_LIVE_CONTROLS=1, shows push buttons, check boxes, radio buttons and progress
 #      bars as live AppKit controls, and only then (tests/runtime/mac-look.c)
-#   7. boots a second prefix with MSync on and exercises shared waits, timeouts and abandonment
+#   7. boots a second prefix with MSync on and exercises shared waits, timeouts, abandonment
+#      and threadpool timer rearming, expiry and cancellation
 # Wine writes .update-timestamp as soon as a prefix is set up; the registry files only appear
 # when its server exits, so they are not a usable marker. Some checks show a small window for a few
 # seconds (it never takes the focus); no dialogs are shown. Exit status is 0 only if every check passes.
@@ -2925,6 +2926,14 @@ if "$RT/bin/wine" wineboot --init </dev/null >"$WORK/msync.log" 2>&1 && [ -f "$W
       pass "MSync $arch: single, multiple and cross-process waits, timeout, abandoned mutex and APC"
     else
       fail "MSync $arch"; tail -n 8 "$WORK/msync-$arch.log"
+    fi
+    log="$WORK/threadpool-timers-$arch.log"
+    if "$cc" -O2 -o "$WORK/threadpool-timers-$arch.exe" "$REPO/tests/runtime/threadpool-timers.c" >"$log" 2>&1 &&
+       perl -e 'alarm 45; exec @ARGV' "$RT/bin/wine" "$WORK/threadpool-timers-$arch.exe" </dev/null >>"$log" 2>&1 &&
+       grep -q '^threadpool-timers: ok' "$log"; then
+      pass "Threadpool timers $arch: relative rearm, absolute transitions, periodic expiry and cancellation"
+    else
+      fail "Threadpool timers $arch"; tail -n 8 "$log"
     fi
   done
 else fail "MSync boot failed (see below)"; tail -n 5 "$WORK/msync.log"; fi

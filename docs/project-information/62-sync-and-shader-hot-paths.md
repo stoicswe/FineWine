@@ -177,6 +177,90 @@ The tests do not establish atomicity of mixed WaitAll under all races. The
 existing rollback can overlap a concurrent semaphore release or event reset.
 0174 does not address those interleavings or change the object memory order.
 
+## Timed WaitAny
+
+**Runtime 0175 vs 0174.** After validating and pinning every handle, a
+non-alertable WaitAny with multiple objects and a relative timeout tries the
+first event once if its slot is already mapped. Success avoids reading the
+clock and looking up the remaining slots. Otherwise the relative timeout
+starts after that bounded probe, before any cold mapping, mutex or semaphore
+acquisition loop, or second slot. The normal scan starts again at index zero
+and keeps one deadline across wakeups. Alertable waits and absolute deadlines
+keep their original paths.
+
+Run `tests/runtime/bench.c` with `wait-any-timed`, `WINEMSYNC=1`,
+`WINEDEBUG=-all` and diagnostics off. One warm manual-reset event is signaled;
+the timeout is 5,000 ms. These are median **ns per wait** from 12 alternating
+pairs, with 512 warm-ups and 500,000 checked calls per case.
+
+| Handles | Ready event | ARM64 0174 | ARM64 0175 | x64/FEX 0174 | x64/FEX 0175 |
+|---:|---|---:|---:|---:|---:|
+| 2 | First | 39.55 | 19.95 | 42.45 | 23.65 |
+| 2 | Last | 40.00 | 40.35 | 43.40 | 43.40 |
+| 8 | First | 50.30 | 31.05 | 53.55 | 36.10 |
+| 8 | Second | 50.15 | 50.80 | 53.60 | 54.05 |
+| 8 | Last | 50.55 | 50.95 | 54.55 | 55.00 |
+| 64 | First | 200.60 | 161.80 | 207.15 | 167.60 |
+| 64 | Second | 201.80 | 201.85 | 208.40 | 208.20 |
+| 64 | Last | 236.05 | 234.00 | 242.10 | 238.95 |
+
+First hits were faster in every pair on both architectures. When the first
+probe missed, the extra lookup cost up to **1.3%** in these measurements
+(second of eight on ARM64). The zero-time `wait-any` and `wait-all` control
+medians changed by at most 1.2% and 2.1% respectively, in either direction.
+
+## Threadpool timer rearms
+
+**Runtime 0176 vs 0175.** Rearming a relative timer used to send two requests
+when the absolute queue was empty: one to reset the absolute timer to infinity
+and one to program the relative timer. The absolute timer is manual-reset, so
+an empty queue alone does not rule out an old deadline or a pending signal.
+Under the queue lock, 0176 remembers a successful reset on an empty queue.
+Programming a finite deadline, a failed reset or closing the timer handles
+invalidates that state. Relative updates and the 60-second worker shutdown
+timeout are unchanged.
+
+Compile `tests/runtime/threadpool-timers.c` with `-O2`. For request counts,
+start a fresh server with `WINEDEBUG=-all,+server` and run `--bench 13`.
+Between `RelativeResetBegin` and `RelativeResetEnd`, count `set_timer`
+requests from the thread identified by the marker. On ARM64, x64 and i686
+that thread sent **26 → 13** requests. All 13 relative updates succeeded on
+both builds; only the 13 redundant infinite resets disappeared.
+
+Time `--bench 30000` separately with `WINEMSYNC=1`, `WINEDEBUG=-all` and
+sync diagnostics off. After 256 warm-ups the caller repeatedly sets one timer
+to varying relative deadlines at least ten minutes away. These are median
+**ns per rearm** from 12 alternating pairs. Both builds use the same 0175
+Unix `ntdll.so`; only the Windows ntdll builds differ.
+
+| Target | 0175 | 0176 | Change |
+|---|---:|---:|---:|
+| ARM64 | 10653.20 | 5374.45 | −49.6% |
+| x64/FEX | 10312.65 | 5482.75 | −46.8% |
+| i686 | 10741.15 | 5434.00 | −49.4% |
+
+All 12 pairs improved on each target. No callbacks fired during timing.
+This measures elapsed time to rearm, not callback latency or game frame time.
+One server request per rearm remains.
+
+### Combined checks
+
+`tests/runtime/msync.c` and `tests/runtime/threadpool-timers.c` (no arguments)
+passed on 0174 and the combined 0175 + 0176 build with MSync on and off on all
+three targets: 12 configurations, plus eight diagnostic runs of both programs
+per target on the combined build. The tests cover invalid later handles,
+ordered auto-event consumption, timeout, timer replacement across queues,
+one-shot and periodic expiry, and cancellation. A separate scratch test of the
+replayed queue functions mocked failed timer settings, worker shutdown and
+replacement handles. It checked retries and the shutdown interval without
+waiting for a real 60-second idle restart.
+
+Replaying all 191 configured patches from the pinned Wine source reproduced
+both measured source files byte for byte. All 29 native wait cases and the
+thread-alert fixture passed. The six timed WaitAny cases check clock ordering
+on cold mappings and retrying acquisitions, a warm auto-event hit, APC
+priority and reuse of one deadline after a spurious wake.
+
 ## Direct x64 calls on 0172
 
 A separate probe compared linked imports with addresses resolved once before

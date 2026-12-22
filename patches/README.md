@@ -533,6 +533,8 @@ Doc numbers below refer to [`docs/project-information/`](../docs/project-informa
 | `0172` | msync: skip the relative timeout clock read on an already mapped, ready event | FineWine |
 | `0173` | msync: look up shared slots only as needed for non-alertable zero-time WaitAny polls | FineWine |
 | `0174` | msync: check WaitAll polls during slot lookup and skip acquisition for manual events after rechecking | FineWine |
+| `0175` | msync: try a mapped first event before reading the clock for a relative WaitAny | FineWine |
+| `0176` | ntdll: skip repeated resets of the idle absolute threadpool timer | FineWine |
 
 Not in the folder: `0089` (never used), `0104` and `0125` (dropped, upstream in Wine 12).
 
@@ -1377,6 +1379,15 @@ input-method ones:
   Up to two slot pointers fit on the stack. Run `tests/runtime/msync.c` and
   `python3 tests/test-msync-waitall.py <patched-wine-tree>` for mixed waits and rollback races.
   See the [wait-all benchmark and trade-offs](../docs/project-information/62-sync-and-shader-hot-paths.md#zero-time-waitall-polls).
+- `0175-msync-probe-the-first-event-before-timing-waitany.patch`: after validating and pinning
+  every handle, a non-alertable WaitAny with a relative timeout tries the first event if it is
+  already mapped. A miss starts the clock before mapping or scanning the other slots. Run
+  `python3 tests/test-msync-waitall.py <patched-wine-tree>` for deadline checks and
+  `tests/runtime/bench.c` with `wait-any-timed` for [first and later hits](../docs/project-information/62-sync-and-shader-hot-paths.md#timed-waitany).
+- `0176-ntdll-skip-redundant-threadpool-timer-resets.patch`: when the absolute queue is empty,
+  remember a successful reset of its timer under the queue lock. Keep programming the relative
+  timer. Run `tests/runtime/threadpool-timers.c` for expiry, replacement and cancellation, or
+  pass `--bench 30000` to [measure relative rearms](../docs/project-information/62-sync-and-shader-hot-paths.md#threadpool-timer-rearms).
 
 Dropped in the move to Wine 12.0-rc1 because upstream has them (doc 54): `0104` (msi: x64 custom
 actions in an x64/ARM64EC custom action server on ARM64; upstream a1e2ee08) and `0125` (win32u:
