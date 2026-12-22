@@ -44,5 +44,40 @@ int main(void)
    assert(!s.report.builds && !s.report.only_hits && !s.report.waits);
    assert(wsi_metal_frame_tick(&s, 41, false, a, &r));
    assert(r.intervals == 2 && r.p99_ms == 1000 && r.max_ms > 10979);
+   assert(r.severe_builds == 0 && !r.measured && !r.vm_pairs);
+
+   /* Preparation belongs to the displayed drawable. A late callback for an
+    * older frame must not advance its time or the process counters. */
+   s = (struct wsi_metal_frame_stats){0};
+   a = (struct wsi_metal_activity){ .prepared = 49.96, .vm_valid = true,
+                                   .decompressions = UINT32_MAX - 2 };
+   assert(!wsi_metal_frame_tick(&s, 50, false, a, &r));
+   a.prepared += .12;
+   a.decompressions = 2;
+   a.swapins++;
+   a.active = 1;
+   a.acquire_ms = 8;
+   assert(!wsi_metal_frame_tick(&s, 50.12, false, a, &r));
+   assert(!wsi_metal_frame_tick(&s, 50.06, false, (struct wsi_metal_activity){0}, &r));
+   a.prepared += .02;
+   a.active = 0;
+   a.acquire_ms = 1;
+   a.slow_gpu++;
+   assert(!wsi_metal_frame_tick(&s, 50.20, false, a, &r));
+   a.swapins++;
+   a.decompressions += 7;
+   a.prepared += .02;
+   assert(!wsi_metal_frame_tick(&s, 50.22, false, a, &r));
+   a.vm_valid = false;
+   a.prepared = 61; /* Impossible preparation after presentation. */
+   assert(wsi_metal_frame_tick(&s, 60.5, false, a, &r));
+   assert(r.severe_builds == 1 && r.builds == 2 && r.slow == 3);
+   assert(r.measured == 2 && r.late == 1 && r.growing == 1);
+   assert(r.gpu == 1 && r.acquired == 1 && r.max_acquire_ms == 8);
+   assert(r.max_prepare_gap_ms > 119.99 && r.max_prepare_gap_ms < 120.01);
+   assert(r.max_to_show_ms > 99.99 && r.max_to_show_ms < 100.01);
+   assert(r.vm_pairs == 3 && r.slow_vm_pairs == 2);
+   assert(r.swapped == 2 && r.slow_swapped == 1);
+   assert(r.decompressions == 12 && r.slow_decompressions == 5);
    puts("frame-stats: ok");
 }

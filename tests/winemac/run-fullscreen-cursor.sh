@@ -6,11 +6,15 @@ REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 SRC="${1:-$REPO/build/finewine-runtime-src}/dlls"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
-awk '/^    - \(void\) hideCursor$/{p=1} /^    - \(void\) setCursor:/{p=0}
+awk '/^    - \(void\) updateCursor:\(BOOL\)force$/{p=1} /^    - \(void\) setCursor:/{p=0}
      /^    - \(BOOL\) mouseLookActive$/{p=1} /^    - \(void\) updateWindowsForCursorClipping$/{p=0}
      /^    - \(void\) centerCursorInWindow:/{p=1} /^    - \(BOOL\) isKeyPressed:/{p=0}
      /^    - \(void\) handleMouseMove:/{p=1} /^#define WHEEL_STEP/{p=0}
      p{print}' "$SRC/winemac.drv/cocoa_app.m" > "$WORK/mac.inc"
+awk '/^    - \(BOOL\) hasMetalDescendant$/{p=1} p{print} p&&/^    }/{exit}' \
+    "$SRC/winemac.drv/cocoa_window.m" > "$WORK/metal.inc"
+awk '/^    - \(BOOL\) finewine(DrawsWithGPU|IsFullScreenOnDisplay|InFullScreenTransition)$/{p=1}
+     p{print} /^    }/{p=0}' "$SRC/winemac.drv/cocoa_window.m" > "$WORK/window.inc"
 awk '/^static void clip_cursor_location\(/{p=1} /^@implementation WineEventTapClipCursorHandler/{p=0}
      /^@implementation WineConfinementClipCursorHandler/{p=1} p{print}' \
     "$SRC/winemac.drv/cocoa_cursorclipping.m" > "$WORK/handler.inc"

@@ -545,6 +545,7 @@ Doc numbers below refer to [`docs/project-information/`](../docs/project-informa
 | `0183` | win32u, winemac, server: recapture on a stationary click and center the hidden fullscreen camera | FineWine |
 | `0184` | win32u, winemac: hide the resize frame around client-drawn captions | FineWine |
 | `0185` | ntdll: keep low-fragmentation heap groups separate from ordinary allocations | FineWine |
+| `0186` | winemac: pin the native pointer in a hidden fullscreen camera and recover across activation | FineWine |
 
 Not in the folder: `0089` (never used), `0104` and `0125` (upstream in Wine 12), `0105` (folded into `0015`).
 
@@ -1456,6 +1457,14 @@ input-method ones:
   slots. The existing delayed-free mode keeps LFH off. `tests/runtime/heap-lfh.c` checks
   isolation, resizing, walks, validation and destruction, including a full delayed-free queue.
 
+- `0186-winemac-pin-the-hidden-fullscreen-camera-through-activation.patch`: when the
+  focused fullscreen GPU window hides its pointer, detach before the center warp and
+  confine the native pointer to a one-point square. Keep Wine's logical bounds and
+  relative motion separate. Recover after a stationary press and delayed activation
+  or a system grab. Release the pin for visible menus, explicit unlocks, narrower
+  clips, dragging and focus loss. `tests/winemac/run-fullscreen-cursor.sh` simulates
+  these transitions. A fullscreen gameplay retest confirmed that the pointer stays locked.
+
 Dropped in the move to Wine 12.0-rc1 because upstream has them (doc 54): `0104` (msi: x64 custom
 actions in an x64/ARM64EC custom action server on ARM64; upstream a1e2ee08) and `0125` (win32u:
 8-bit bitmaps from an 8-bit display DC get the default palette; upstream 80bac988, Wine bug
@@ -2001,6 +2010,8 @@ user's decision). See [37-kosmickrisp-and-vkd3d-proton.md](../docs/project-infor
 | `0062` | reuse identical Metal render pipelines across Vulkan state changes | FineWine |
 | `0063` | look up recent checkpoints in the same process and index larger batches | FineWine |
 | `0064` | correlate displayed frame intervals with compiler activity when statistics are enabled | FineWine |
+| `0065` | reuse upload buffers after trimming a command pool and skip unchanged residency commits | FineWine |
+| `0066` | match shown drawables to preparation times and sample task paging and GPU callbacks | FineWine |
 
 - `0001-kk-transform-feedback.patch`: VK_EXT_transform_feedback, which vkd3d-proton will not
   create a device without ("Lacking support for transform feedback") and Direct3D stream
@@ -2515,6 +2526,22 @@ Each patch says how it was checked; all four are FineWine's own.
   direct hits without that activity. `gate_wait` can overlap either group. These are
   observations at callback time, not proof that the render thread waited. Test the
   interval calculation with `tests/kosmickrisp/frame-stats.c`.
+- `0065`: keep the upload pool count in sync with its free list after `vkTrimCommandPool`.
+  Publish a device residency set on the first submit and after membership changes, under
+  the existing mutex, including changes made during a replay. The set stays on the queue.
+  `tests/kosmickrisp/run-submit-reuse.sh <patched mesa>` counts allocations and commits;
+  `tests/kosmickrisp/trim-upload.c` checks GPU readback after repeated trims. Neither
+  test measures displayed frames.
+- `0066`: the same statistics switch adds `FineWine frame detail`. For intervals over
+  50 ms, `matched` counts pairs with valid preparation times from the two displayed
+  drawables. `prepare_gap` compares their WSI preparation times (dropped frames can
+  intervene); `latency_growth` compares the change in preparation-to-display delay.
+  `acquire` measures the drawable fetch wait of the second frame. `gpu_commit` counts
+  intervals with feedback for at least one Metal commit taking 25 ms or more, not total
+  frame GPU time. `>100ms compiler` is the compiler subset of the severe intervals.
+  Compare task swap-in intervals and decompression counts over valid callback pairs
+  for slow versus all intervals. GPU and VM activity is process-wide, can overlap other
+  counts, and may arrive late. A zero denominator means no valid VM measurements.
 
 ## `vkd3d-proton/` — Direct3D 12 on KosmicKrisp
 
