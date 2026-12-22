@@ -540,6 +540,7 @@ Doc numbers below refer to [`docs/project-information/`](../docs/project-informa
 | `0177` | msync: check WaitAll polls during slot lookup and skip acquisition for manual events after rechecking | FineWine |
 | `0178` | msync: try a mapped first event before reading the clock for a relative WaitAny | FineWine |
 | `0179` | ntdll: skip repeated resets of the idle absolute threadpool timer | FineWine |
+| `0180` | winemac, server: confine the pointer to the focused game and restore its lock on click | FineWine |
 
 Not in the folder: `0089` (never used), `0104` and `0125` (dropped, upstream in Wine 12).
 
@@ -1408,6 +1409,11 @@ input-method ones:
   remember a successful reset of its timer under the queue lock. Keep programming the relative
   timer. Run `tests/runtime/threadpool-timers.c` for expiry, replacement and cancellation, or
   pass `--bench 30000` to [measure relative rearms](../docs/project-information/62-sync-and-shader-hot-paths.md#threadpool-timer-rearms).
+- `0180-winemac-confine-the-pointer-to-the-focused-game-and-restore-on-click.patch`: a game's
+  hidden pointer stays inside its content area in windowed mode too. A click in the game checks
+  the Mac's actual confinement and can restore the game's own clip after switching away, unless
+  the game released or replaced it. A free, visible cursor stays free. Test:
+  `tests/winemac/run-fullscreen-cursor.sh`.
 
 Dropped in the move to Wine 12.0-rc1 because upstream has them (doc 54): `0104` (msi: x64 custom
 actions in an x64/ARM64EC custom action server on ARM64; upstream a1e2ee08) and `0125` (win32u:
