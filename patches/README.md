@@ -80,7 +80,7 @@ other projects named above. As derivative works, the Wine patches (`x64/stage1-m
 | `gldirect` | MIT (Siliconium's patch) | Siliconium |
 | `mtld3d` | Zlib, like mtld3d | FineWine's own |
 | `kosmickrisp` | MIT, like Mesa | 0001-0003, 0006-0016, 0022-0023 from Mach9 (github.com/athei/mesa); the rest FineWine's own |
-| `vkd3d-proton` | LGPL-2.1-or-later, like vkd3d-proton | 0001-0008 from Mach9 (github.com/athei/vkd3d-proton, Alexander Theißen); 0009-0016 FineWine's own |
+| `vkd3d-proton` | LGPL-2.1-or-later, like vkd3d-proton | 0001-0008 from Mach9 (github.com/athei/vkd3d-proton, Alexander Theißen); 0009-0017 FineWine's own |
 
 This directory does not contain Wine or any other upstream project itself — only diffs to be
 applied to source trees you fetch separately (the build scripts do that).
@@ -2070,6 +2070,7 @@ user's decision). See [37-kosmickrisp-and-vkd3d-proton.md](../docs/project-infor
 | `0083` | pair shown callbacks with Wine wait timestamps | FineWine |
 | `0084` | prime Metal's fallback archive search during device setup | FineWine |
 | `0085` | correlate slow Metal calls with Vulkan pipeline requests and Wine waits | FineWine |
+| `0086` | share large Metal libraries across concurrent and repeated requests | FineWine |
 
 - `0001-kk-transform-feedback.patch`: VK_EXT_transform_feedback, which vkd3d-proton will not
   create a device without ("Lacking support for transform feedback") and Direct3D stream
@@ -2744,6 +2745,16 @@ Each patch says how it was checked; all four are FineWine's own.
   function group (`functions` means a new descriptor with known functions).
   `unseen` does not mean absent on disk. History is bounded, approximate and
   diagnostic only; missing tags and exhausted probes yield `unknown`.
+- `0086`: for sources of 256 KiB through 1 MiB excluding NUL, outside the
+  small library cache, share up to four pending or successful libraries per
+  compiler. Compare the complete MSL and all three compile settings. Unrelated
+  requests bypass a full set of in-progress builds. No disk records change;
+  `FW_KK_HOT_CACHE=0` also bypasses this cache. With statistics on, slow library
+  calls report `source_bytes` and an advisory per-process history (`library`
+  for a repeated tag, `unseen` for the first, `unknown` without a usable tag).
+  The overlay counts requests at the caller, not unique Metal calls. Run
+  `bash tests/kosmickrisp/large-library.sh <patched-mesa>` for call counts,
+  concurrent requests, different source/options, eviction and size boundaries.
 
 ## `vkd3d-proton/` — Direct3D 12 on KosmicKrisp
 
@@ -2754,7 +2765,7 @@ KosmicKrisp: `d3d12.dll` and `d3d12core.dll` in the runtime's `lib/vkd3d-proton`
 that folder comes first on `WINEDLLPATH`. Wine's DXGI presents its swap chains (runtime patch
 0096). Patches 0001 to 0008 are the eight commits of Mach9's vkd3d-proton
 (github.com/athei/vkd3d-proton, branch `macos-patched`, by Alexander Theißen; LGPL 2.1 or
-later, as vkd3d-proton), applied with no change to the code; 0009 to 0016 are FineWine's.
+later, as vkd3d-proton), applied with no change to the code; 0009 to 0017 are FineWine's.
 
 | Patch | What it does | Origin |
 |---|---|---|
@@ -2774,6 +2785,7 @@ later, as vkd3d-proton), applied with no change to the code; 0009 to 0016 are Fi
 | `0014` | without tiled resources every reserved resource is a committed one | FineWine |
 | `0015` | align heaps on Metal drivers to 64 KiB | FineWine |
 | `0016` | preserve Unicode cache paths and executable names | FineWine |
+| `0017` | distinguish slow graphics PSO creation from variants needed at draw time | FineWine |
 
 - `0001-vkd3d-null-descriptors-are-written-with-a-type-each-mutable-set-can-hold.patch`: a
   null descriptor was written with the type asked for into every bindless set, also into sets
@@ -2849,6 +2861,20 @@ later, as vkd3d-proton), applied with no change to the code; 0009 to 0016 are Fi
 - `0016`: use Windows Unicode paths for `VKD3D_SHADER_CACHE_PATH` and the program's name
   when creating, reading and merging disk caches. A prefix with Chinese characters in its
   name could otherwise have an empty cache directory. See `tests/runtime/vkd3d-shader-cache.sh`.
+- `0017`: add `fw_pipeline_provenance` to `VKD3D_CONFIG` with `VKD3D_DEBUG=info`
+  to log Vulkan graphics creation calls taking at least 100 ms. `phase=pso-create`
+  is initial PSO setup (not necessarily game startup); `draw-variant` is a late
+  fallback. Each phase logs at most 64 calls per process. `shaders=seen` means
+  the same stage-tagged D3D12 bytecode hashes reached an earlier Vulkan request,
+  not that it succeeded or the pipeline state matched. `unseen` is the first
+  observation and `unknown` covers missing hashes or exhausted probes. The
+  65,536-entry table is diagnostic only. No hashes or source are logged.
+  Wine's QPC (`mono_us`) includes system sleep. For a nearby KosmicKrisp `0086`
+  `clock_us=A/B/C` sample (uptime, continuous, uptime), subtract B and add
+  the midpoint of A and C to compare against `uptime_us`. Allow for the A–C
+  sampling interval and rounding; discard comparisons across sleep or where
+  multiple calls fit. `python3 -I tests/vkd3d-proton/pipeline-provenance.py
+  <patched-vkd3d-proton>` checks the wrappers with a fake clock and Vulkan call.
 
 ## `spike-32bit/` — not applied
 
