@@ -2068,6 +2068,8 @@ user's decision). See [37-kosmickrisp-and-vkd3d-proton.md](../docs/project-infor
 | `0081` | serialize simultaneous Metal allocator expiry on a bounded background queue | FineWine |
 | `0082` | compare process signals and CPU time in the worst shown interval with regular intervals | FineWine |
 | `0083` | pair shown callbacks with Wine wait timestamps | FineWine |
+| `0084` | prime Metal's fallback archive search during device setup | FineWine |
+| `0085` | correlate slow Metal calls with Vulkan pipeline requests and Wine waits | FineWine |
 
 - `0001-kk-transform-feedback.patch`: VK_EXT_transform_feedback, which vkd3d-proton will not
   create a device without ("Lacking support for transform feedback") and Direct3D stream
@@ -2718,6 +2720,30 @@ Each patch says how it was checked; all four are FineWine's own.
   `callback_us` endpoints on Wine `0188`'s uptime clock. Compare only ordered
   pairs. Callback delays can skew overlap; use the original Metal shown times
   for displayed intervals, not the difference between these callback stamps.
+- `0084`: direct `MTL4Archive` hits need not initialize Metal's compiler-side
+  `lookupArchives` search. With at least 64 MiB of startup archives, exercise
+  that search once at device setup using the first successful built-in compute
+  kernel. This moves work to startup, not out of the process. Use the same
+  archive objects with a separate compiler without a serializer; never submit
+  the result, count it as an application compile, or publish it. The original
+  compiler and fallback list still handle misses, legacy chunks and stale
+  hints. Skip this when `KK_WORKAROUND_11` requires a single compiler (by
+  default on macOS 26). `FW_KK_PRIME_ARCHIVES=0` opts out; `1` also primes
+  smaller collections on supported systems.
+  Use `tests/kosmickrisp/pipeline-archive.m` in `seed` then `prime` mode on fresh
+  copies of the seed. Compare prime and first render miss times separately.
+- `0085`: `FW_KK_COMPILE_STATS=1` logs `FineWine archive prime` and individual
+  `FineWine slow Metal` calls of at least 100 ms with PID and `uptime_us` on
+  the `0083` clock. Library, direct archive and compiler calls are separate.
+  `lookup_us` times the direct Metal call and `admission_us` includes the gate
+  and other pre-call bookkeeping. A compiler call can still hit an archive.
+  `request` marks the enclosing non-meta Vulkan pipeline creation on this
+  thread, or `outside` (not necessarily a draw). `sets` counts shader sets
+  entered so far on this thread during that request, not cache misses per PSO.
+  `history` compares successful observations in this process by descriptor or
+  function group (`functions` means a new descriptor with known functions).
+  `unseen` does not mean absent on disk. History is bounded, approximate and
+  diagnostic only; missing tags and exhausted probes yield `unknown`.
 
 ## `vkd3d-proton/` — Direct3D 12 on KosmicKrisp
 

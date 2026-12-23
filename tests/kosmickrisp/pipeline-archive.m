@@ -1,10 +1,12 @@
 /* SPDX-License-Identifier: MIT */
 /* Link with the prepared Mesa mtl_compiler.m.o, Metal, Foundation and zlib.
- * Usage: pipe-archive write|read|gate|batch|burst|recover|seed|replay|mixed|stale|idle|large scratch-directory MiB
+ * Usage: pipe-archive write|read|gate|batch|burst|recover|seed|replay|mixed|stale|idle|large|prime scratch-directory MiB
  * Use a fresh directory for write, gate, batch or seed. Run burst and recover
  * twice each, with a fresh unlimited directory per pair. For deduplication, run seed,
  * replay, mixed, replay, stale, replay in separate processes against the same
  * unlimited directory. Stale damages the index, not the Metal binaries.
+ * For prime use a fresh copy of seed (or the first large chunk) per process.
+ * Compare FW_KK_PRIME_ARCHIVES=0 and 1. No wall-time pass/fail thresholds.
  */
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -76,7 +78,7 @@ check_archives(id<MTLDevice> dev, NSString *dir, NSSet<NSString *> *committed)
 }
 
 static void
-compile_and_check(mtl_compiler *compiler, id<MTLDevice> dev, unsigned value)
+compile_request(mtl_compiler *compiler, id<MTLDevice> dev, unsigned value, bool prime)
 {
    char src[256];
    snprintf(src, sizeof(src), "#include <metal_stdlib>\n"
@@ -87,6 +89,12 @@ compile_and_check(mtl_compiler *compiler, id<MTLDevice> dev, unsigned value)
    mtl_function_descriptor *fn = mtl_new_library_function_descriptor(lib, "test");
    mtl_compute_pipeline_state *pipeline = mtl_new_compute_pipeline_state(compiler, fn, 32, false, true);
    require(pipeline != NULL, "could not compile Metal pipeline");
+   if (prime) {
+      uint64_t t = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+      mtl_fw_prime_archive_lookup(compiler, fn, 32);
+      mtl_fw_prime_archive_lookup(compiler, fn, 32);
+      printf("prime: %.3f ms\n", (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - t) / 1e6);
+   }
    if (dev) {
       id<MTLBuffer> buffer = [dev newBufferWithLength:sizeof(unsigned) options:MTLResourceStorageModeShared];
       id<MTLCommandQueue> queue = [dev newCommandQueue];
@@ -107,6 +115,12 @@ compile_and_check(mtl_compiler *compiler, id<MTLDevice> dev, unsigned value)
    [(id)pipeline release];
    [(id)fn release];
    [(id)lib release];
+}
+
+static void
+compile_and_check(mtl_compiler *compiler, id<MTLDevice> dev, unsigned value)
+{
+   compile_request(compiler, dev, value, false);
 }
 
 static void
@@ -161,7 +175,7 @@ rotate_indexes(NSString *dir, NSArray<NSString *> *files)
 int
 main(int argc, char **argv)
 {
-   require(argc == 4, "usage: pipe-archive write|read|gate|batch|burst|recover|seed|replay|mixed|stale|idle|large scratch-directory MiB");
+   require(argc == 4, "usage: pipe-archive write|read|gate|batch|burst|recover|seed|replay|mixed|stale|idle|large|prime scratch-directory MiB");
    bool write = !strcmp(argv[1], "write");
    bool gate = !strcmp(argv[1], "gate");
    bool batch = !strcmp(argv[1], "batch");
@@ -173,7 +187,8 @@ main(int argc, char **argv)
    bool stale = !strcmp(argv[1], "stale");
    bool idle = !strcmp(argv[1], "idle");
    bool large = !strcmp(argv[1], "large");
-   require(write || gate || batch || burst || recover || seed || replay || mixed || stale || idle || large ||
+   bool prime = !strcmp(argv[1], "prime");
+   require(write || gate || batch || burst || recover || seed || replay || mixed || stale || idle || large || prime ||
            !strcmp(argv[1], "read"), "invalid mode");
    if (idle) {
       setenv("FW_KK_PIPELINE_ARCHIVE_FLUSH_S", "2", 1);
@@ -201,7 +216,29 @@ main(int argc, char **argv)
       mtl_compiler *compiler = mtl_new_compiler((mtl_device *)dev);
       require(compiler != NULL, "could not create Metal compiler");
       NSSet *previous = [chunks(dir) retain];
-      if (write) {
+      if (prime) {
+         require(previous.count > 0, "seed the directory first");
+         compile_request(compiler, dev, 0, true);
+         compile_render(compiler, MTLPixelFormatRGBA8Unorm);
+         mtl_fw_pipeline_archive_write();
+         require(!finewine_shader_activity.started && [previous isEqualToSet:chunks(dir)],
+                 "priming triggered visible compilation or publication");
+         uint64_t t = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+         compile_render(compiler, MTLPixelFormatBGRA8Unorm);
+         printf("first render miss: %.3f ms\n", (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - t) / 1e6);
+         compile_and_check(compiler, dev, 777);
+         mtl_fw_pipeline_archive_write();
+         NSSet *saved = chunks(dir);
+         require(finewine_shader_activity.started == 2 && finewine_shader_activity.finished == 2 &&
+                 saved.count == previous.count + 1 && [previous isSubsetOfSet:saved],
+                 "expected only two new captures");
+         NSMutableSet *added = [saved mutableCopy];
+         [added minusSet:previous];
+         NSString *file = [dir stringByAppendingPathComponent:added.anyObject];
+         require(getxattr(file.fileSystemRepresentation, "org.finewine.kk-pipelines.v1", NULL, 0, 0,
+                          XATTR_NOFOLLOW) == 2 * sizeof(uint64_t), "unexpected checkpoint index");
+         [added release];
+      } else if (write) {
          require(previous.count == 0, "expected an empty archive directory");
          bool bounded = !strcmp(argv[3], "1");
          bool evicted = false;
