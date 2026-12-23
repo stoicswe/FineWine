@@ -51,7 +51,7 @@ directory. Details and authorship: [Licence and provenance](#licence-and-provena
 | `ARM` | 17 (`stage1-macos` 7, `stage2-dwproton/ace-core` 6, `misc` 4) + `winemac-shim/fwalpha.m` | Wine 11.21 | `scripts/build-wine-arm.sh apply` | Patcher, ARM; also the base of FineWine's runtime |
 | `runtime` | 182 | Wine 12.0-rc1, after `ARM` | `scripts/build-finewine-runtime.sh apply` | FineWine |
 | `fex` | 23 | FEX-2612 | `scripts/build-fex.sh` | FineWine |
-| `dxmt` | 21 + meson cross file | DXMT (`DXMT_COMMIT`) | `scripts/build-dxmt.sh` | FineWine |
+| `dxmt` | 25 + meson cross file | DXMT (`DXMT_COMMIT`) | `scripts/build-dxmt.sh` | FineWine |
 | `dxvk` | 3 | DXVK 1.10.3 from CrossOver's source archive | `scripts/build-dxvk.sh` | FineWine |
 | `gldirect` | 1 | GLDirect (`GLDIRECT_COMMIT`) | `scripts/build-gldirect.sh` | FineWine |
 | `mtld3d` | 3 | mtld3d v0.18.0 | `scripts/build-mtld3d.sh build` | FineWine |
@@ -1391,27 +1391,27 @@ input-method ones:
 - `0175-msync-skip-clock-reads-for-ready-events.patch`: a non-alertable single wait with a
   relative timeout tries an already mapped event before reading the clock. A cold mapping or
   a mutex or semaphore acquisition still starts the timer first. Retries share one deadline.
-  See `tests/runtime/bench.c` (`sync-detail`) and [the measurements](../docs/project-information/62-sync-and-shader-hot-paths.md).
+  See `tests/runtime/bench.c` (`sync-detail`) and [the measurements](../docs/project-information/63-sync-and-shader-hot-paths.md).
 - `0176-msync-probe-waitany-polls-on-demand.patch`: after checking and pinning **all** handles,
   a non-alertable zero-time WaitAny with multiple objects tries shared slots in index order
   without building a retry array. It stops at the first acquisition. Alertable waits, blocking
   waits and WaitAll keep their usual paths. Run `tests/runtime/msync.c` for correctness and
-  `tests/runtime/bench.c` with `wait-any` for [warm poll timings](../docs/project-information/62-sync-and-shader-hot-paths.md#zero-time-waitany-polls).
+  `tests/runtime/bench.c` with `wait-any` for [warm poll timings](../docs/project-information/63-sync-and-shader-hot-paths.md#zero-time-waitany-polls).
 - `0177-msync-check-waitall-polls-during-slot-lookup.patch`: a non-alertable zero-time WaitAll
   checks readiness as it looks up each shared slot. A miss can stop the scan, but success still
   requires a second check. Only sets made entirely of manual-reset objects skip acquisition.
   Up to two slot pointers fit on the stack. Run `tests/runtime/msync.c` and
   `python3 tests/test-msync-waitall.py <patched-wine-tree>` for mixed waits and rollback races.
-  See the [wait-all benchmark and trade-offs](../docs/project-information/62-sync-and-shader-hot-paths.md#zero-time-waitall-polls).
+  See the [wait-all benchmark and trade-offs](../docs/project-information/63-sync-and-shader-hot-paths.md#zero-time-waitall-polls).
 - `0178-msync-probe-the-first-event-before-timing-waitany.patch`: after validating and pinning
   every handle, a non-alertable WaitAny with a relative timeout tries the first event if it is
   already mapped. A miss starts the clock before mapping or scanning the other slots. Run
   `python3 tests/test-msync-waitall.py <patched-wine-tree>` for deadline checks and
-  `tests/runtime/bench.c` with `wait-any-timed` for [first and later hits](../docs/project-information/62-sync-and-shader-hot-paths.md#timed-waitany).
+  `tests/runtime/bench.c` with `wait-any-timed` for [first and later hits](../docs/project-information/63-sync-and-shader-hot-paths.md#timed-waitany).
 - `0179-ntdll-skip-redundant-threadpool-timer-resets.patch`: when the absolute queue is empty,
   remember a successful reset of its timer under the queue lock. Keep programming the relative
   timer. Run `tests/runtime/threadpool-timers.c` for expiry, replacement and cancellation, or
-  pass `--bench 30000` to [measure relative rearms](../docs/project-information/62-sync-and-shader-hot-paths.md#threadpool-timer-rearms).
+  pass `--bench 30000` to [measure relative rearms](../docs/project-information/63-sync-and-shader-hot-paths.md#threadpool-timer-rearms).
 - `0180-winemac-confine-the-pointer-to-the-focused-game-and-restore-on-click.patch`: a game's
   hidden pointer stays inside its content area in windowed mode too. A click in the game checks
   the Mac's actual confinement and can restore the game's own clip after switching away, unless
@@ -1698,7 +1698,8 @@ order (two patches share the number `0009`). The DLLs are built for ARM64EC with
 | `0021` | unified-memory VRAM budget without double-counting, reacting to macOS memory pressure | FineWine |
 | `0022` | keep a per-prefix Metal pipeline archive with a byte budget | FineWine |
 | `0023` | opt in to concurrent Metal compilation and report archive hits to the detailed overlay | FineWine |
-| `0024` | borrow shader variant keys for the duration of a SQLite operation | FineWine |
+| `0024` | a display's colour gamut is kept until the display or its profile changes | FineWine |
+| `0025` | borrow shader variant keys for the duration of a SQLite operation | FineWine |
 
 - `0001-dxgi-hand-direct3d-12-swap-chains-to-wine-s-dxgi.patch` is the DXMT half of runtime
   patch 0007: DXMT's DXGI forwards swap chain creation for a Direct3D 12 command queue to
@@ -1820,7 +1821,15 @@ order (two patches share the number `0009`). The DLLs are built for ARM64EC with
   when the per-prefix archive is disabled. With the archive enabled, report compute, render
   and mesh pipeline hits to the detailed overlay. Cache hits alone do not show the compact
   overlay (runtime 0173). The byte budget from 0022 still applies.
-- `0024-winemetal-borrow-shader-cache-keys.patch`: pass each shader variant key directly to
+- `0024-winemetal-the-display-s-colour-gamut-is-kept-until-it-changes.patch`: DXMT had macOS
+  rebuild the display's ColorSync profile, a round trip to a system service, for every DXGI
+  output it made, and each `EnumOutputs` and `GetContainingOutput` makes one: 12% of the game
+  thread in a sample of Petit Planet (Unity). `winemetal_unix.c` now keeps the colours per
+  display until macOS reports a display or colour space change; the EDR values are still read
+  every time. One output request went from about 340 us to 12 us. Tests:
+  `tests/runtime/dxgi-output-gamut.c`, and `tests/runtime/display-profile-change.m` beside it for
+  the changes (run by hand: it adds a virtual display for a few seconds).
+- `0025-winemetal-borrow-shader-cache-keys.patch`: pass each shader variant key directly to
   SQLite instead of wrapping it in `NSData`. Reset the statement once and clear the borrowed
   bindings before releasing the mapped bytes. A hit still owns a copy of the result after the
   reader unlocks. No cache format or locking change. Test: `tests/dxmt/run-shader-cache.sh`

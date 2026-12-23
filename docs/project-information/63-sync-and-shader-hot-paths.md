@@ -1,4 +1,4 @@
-# 62. Synchronization and shader hot paths
+# 63. Synchronization and shader hot paths
 
 > **Status (2026-12-22):** Tested locally on Apple Silicon, Darwin 27.2.0.
 > These are CPU microbenchmarks and targeted runtime tests, not measurements of
@@ -284,7 +284,7 @@ of actual compression and inflation calls, a separately constructed fragment
 record, short buffers, and serialization after freeing the linked vertex shader.
 The native `kk stress` run exercised 8,000 requests and 540 specializations.
 
-**DXMT 0024.** The native cache bridge borrows the caller's key rather than
+**DXMT 0025.** The native cache bridge borrows the caller's key rather than
 allocating an `NSData` wrapper. It resets the statement once, clears SQLite's
 bindings before releasing the mapped value, and still copies a hit for use
 after the reader unlocks. Ten interleaved runs per build, each with 100,000 warm
