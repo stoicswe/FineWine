@@ -5,6 +5,7 @@
 #define main unused_activity_main
 #include "../moltenvk/shader-activity.c"
 #undef main
+#include <mach/mach.h>
 
 DFN(vkCreateBuffer) DFN(vkGetBufferMemoryRequirements) DFN(vkBindBufferMemory)
 DFN(vkMapMemory) DFN(vkUnmapMemory) DFN(vkCmdCopyImageToBuffer)
@@ -29,9 +30,30 @@ static int compare(const void *a, const void *b)
     return (x > y) - (x < y);
 }
 
+/* --burst: retain several completed recordings before resetting them
+ * together, then use just one buffer across real allocator sweeps. */
+static void report_usage(const char *phase)
+{
+    PFN_vkGetPhysicalDeviceMemoryProperties2 get =
+        (PFN_vkGetPhysicalDeviceMemoryProperties2)gipa(instance, "vkGetPhysicalDeviceMemoryProperties2");
+    VkPhysicalDeviceMemoryBudgetPropertiesEXT budget = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT };
+    VkPhysicalDeviceMemoryProperties2 props = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2, &budget };
+    get(gpu, &props);
+    task_vm_info_data_t vm = {0};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&vm, &count) != KERN_SUCCESS ||
+        count < TASK_VM_INFO_REV1_COUNT) exit(1);
+    printf("%s: heap usage %.2f MiB, task footprint %.2f MiB\n", phase,
+           budget.heapUsage[0] / 1048576.0, vm.phys_footprint / 1048576.0);
+}
+
 int main(int argc, char **argv)
 {
-    if (argc != 2) return 2;
+    /* Use --expiry with KEEP_MB=8 and BIG_S=1 to align expiry of eight
+     * medium allocators without creating a large system-wide workload. */
+    const int expiry = argc == 3 && !strcmp(argv[2], "--expiry");
+    const int burst = expiry || (argc == 3 && !strcmp(argv[2], "--burst"));
+    if (argc != 2 && !burst) return 2;
     void *lib = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
     if (!lib) { puts(dlerror()); return 1; }
     VkResult (*negotiate)(uint32_t *) = (void *)dlsym(lib, "vk_icdNegotiateLoaderICDInterfaceVersion");
@@ -130,15 +152,33 @@ int main(int argc, char **argv)
     VkCommandPool pool;
     CHECK(vkCreateCommandPool(device, &pci, NULL, &pool), "pool");
     VkCommandBufferAllocateInfo cai = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, NULL, pool, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1 };
-    VkCommandBuffer cmd;
-    CHECK(vkAllocateCommandBuffers(device, &cai, &cmd), "cmd");
+    enum { batch = 8 };
+    /* Keep submitting after each expiry sweep to catch stalls displaced
+     * into the next recording or GPU wait. Do not time the setup sleep. */
+    const unsigned stride = expiry ? 64 : 1;
+    const unsigned sweeps = expiry ? 3 * stride : 9;
+    VkCommandBuffer cmds[batch], cmd = VK_NULL_HANDLE;
+    cai.commandBufferCount = burst ? batch : 1;
+    CHECK(vkAllocateCommandBuffers(device, &cai, cmds), "cmd");
     VkCommandBufferBeginInfo begin = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
     VkRenderingInfo ri = { VK_STRUCTURE_TYPE_RENDERING_INFO, NULL, 0, { { 0, 0 }, { width, 1 } }, 1, 0, 2, att, att+2, att+2 };
     VkViewport view = { 0, 0, width, 1, 0, 1 };
     VkSubmitInfo submit = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd };
     uint64_t times[rounds];
-    for (unsigned n = 0; n <= rounds; n++) {
+    uint64_t grow_ns = 0, warm_ns = 0, max_reset = 0;
+    uint64_t max_light = 0, total_light = 0, first_regrow = 0, max_regrow = 0;
+    for (unsigned n = 0; n <= (burst ? 2 * batch + sweeps : rounds); n++) {
+        const int light = burst && n > batch && n <= batch + sweeps;
+        const int regrow = burst && n > batch + sweeps;
+        cmd = !burst || !n || light ? cmds[0] : cmds[regrow ? n-batch-sweeps-1 : n-1];
+        if (light && (n - batch - 1) % stride == 0) {
+            const struct timespec wait = {1, 20000000};
+            if (nanosleep(&wait, NULL)) return 1;
+        }
+        const uint64_t frame_start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
         CHECK(vkResetCommandBuffer(cmd, 0), "reset");
+        const uint64_t reset = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - frame_start;
+        if (light && reset > max_reset) max_reset = reset;
         CHECK(vkBeginCommandBuffer(cmd, &begin), "begin");
         vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, NULL, 0, NULL, 3, barriers);
         vkCmdBeginRendering(cmd, &ri);
@@ -147,7 +187,8 @@ int main(int argc, char **argv)
         uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
         /* Cold sweep has more masks than cache slots. Then alternate four
          * states. Vertex depth zero passes LESS, stencil one passes mask 0. */
-        for (unsigned j = 0; j < (n ? repeats : 1); j++) {
+        unsigned loops = !n || light ? 1 : burst ? 128 : repeats;
+        for (unsigned j = 0; j < loops; j++) {
             for (unsigned i = 0; i < width; i++) {
                 unsigned k = (i + n) & 3;
                 VkRect2D rect = {{i, 0}, {1, 1}};
@@ -157,7 +198,12 @@ int main(int argc, char **argv)
                 vkCmdDraw(cmd, 3, 1, 0, 0);
             }
         }
-        if (n) times[n-1] = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start;
+        uint64_t elapsed = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start;
+        if (!burst && n) times[n-1] = elapsed;
+        if (burst && n && !light) {
+            if (regrow) warm_ns += elapsed;
+            else grow_ns += elapsed;
+        }
         vkCmdEndRendering(cmd);
         VkMemoryBarrier mb = { VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT };
         vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
@@ -169,6 +215,14 @@ int main(int argc, char **argv)
         CHECK(vkEndCommandBuffer(cmd), "end");
         CHECK(vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE), "submit");
         CHECK(vkQueueWaitIdle(queue), "wait");
+        const uint64_t full = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - frame_start;
+        if (light) {
+            total_light += full;
+            if (full > max_light) max_light = full;
+        } else if (regrow) {
+            if (n == batch + sweeps + 1) first_regrow = full;
+            if (full > max_regrow) max_regrow = full;
+        }
         for (unsigned i = 0; i < width; i++) {
             uint32_t expected = (i+n)%4 == 0 ? 0xff00ff00u : 0;
             uint32_t actual = ((uint32_t *)pixels)[i];
@@ -177,9 +231,22 @@ int main(int argc, char **argv)
                 return 1;
             }
         }
+        if (burst && n == batch) {
+            for (unsigned i = 0; i < batch; i++) CHECK(vkResetCommandBuffer(cmds[i], 0), "return");
+            report_usage("returned");
+        }
+        if (burst && n == batch + sweeps) report_usage("after light work");
     }
-    qsort(times, rounds, sizeof(times[0]), compare);
-    printf("depth-reuse: ok, %u draws/round, median record %.3f ms\n", width * repeats, times[rounds/2] / 1e6);
+    if (burst) {
+        report_usage("after second burst");
+        printf("burst: pixels ok; first/second draw loops %.3f/%.3f ms total; max light reset %.3f ms\n",
+               grow_ns / 1e6, warm_ns / 1e6, max_reset / 1e6);
+        printf("reset through GPU idle: %u light max/total %.3f/%.3f ms; regrow first/max %.3f/%.3f ms\n",
+               sweeps, max_light / 1e6, total_light / 1e6, first_regrow / 1e6, max_regrow / 1e6);
+    } else {
+        qsort(times, rounds, sizeof(times[0]), compare);
+        printf("depth-reuse: ok, %u draws/round, median record %.3f ms\n", width * repeats, times[rounds/2] / 1e6);
+    }
     vkDestroyCommandPool(device, pool, NULL);
     vkDestroyPipeline(device, pipe, NULL);
     vkDestroyPipelineLayout(device, layout, NULL);

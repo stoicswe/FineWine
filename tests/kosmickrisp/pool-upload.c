@@ -83,9 +83,9 @@ int main(int argc, char **argv)
    DEVICE(vkBeginCommandBuffer) DEVICE(vkCmdUpdateBuffer) DEVICE(vkEndCommandBuffer)
    DEVICE(vkResetCommandPool) DEVICE(vkTrimCommandPool) DEVICE(vkDestroyCommandPool)
    DEVICE(vkDestroyBuffer) DEVICE(vkFreeMemory) DEVICE(vkDestroyDevice)
-   /* Each 64 KiB update also needs space for the meta dispatch's root. Two
-    * of these updates don't fit in one 128 KiB uploader BO. Stay at the cap. */
-   enum { chunks = 32, frames = 20, expected = 32 };
+   /* The first update shares a BO with the dispatch roots. The remaining
+    * 31 updates occupy 16 BOs, with the last half still open at reset. */
+   enum { chunks = 32, frames = 20, expected = 1 + chunks / 2 };
    static uint32_t data[16384];
    VkBufferCreateInfo b = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
       .size = sizeof(data) * chunks, .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT };

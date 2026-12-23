@@ -20,7 +20,7 @@ enum vk_sync_wait_flags { VK_SYNC_WAIT_COMPLETE, VK_SYNC_WAIT_PENDING };
 #ifndef __OBJC__
 static const uint64_t now = 12345, target = (UINT64_C(1) << 40) + 1;
 static struct {
-   uint64_t value, ms[3];
+   uint64_t value, ms[3], wake_ns;
    unsigned clocks, reads, waits, succeed_on;
 } event;
 
@@ -28,7 +28,7 @@ static int64_t
 os_time_get_nano(void)
 {
    event.clocks++;
-   return now;
+   return event.waits && event.wake_ns ? event.wake_ns : now;
 }
 
 uint64_t
@@ -89,7 +89,17 @@ main(void)
    assert(!event.clocks && !event.reads && event.waits == 2 && event.ms[1] == 100);
    assert(check_wait(OS_TIMEOUT_INFINITE, true, 0, 0) == VK_ERROR_DEVICE_LOST);
    assert(event.waits == 1 && event.ms[0] == 100);
-   puts("sync-poll: deadline checks passed");
+   /* The first 100 ms wait woke late. Do not add a second 100 ms wait
+    * after the deadline or round an outstanding fraction down to zero. */
+   struct vk_device dev = {0};
+   struct kk_sync_timeline sync = { .mtl_handle = &event };
+   event = (__typeof__(event)){ .wake_ns = now + 350000000 };
+   assert(kk_timeline_wait(&dev, &sync.base, target, 0, now + 250000000) == VK_TIMEOUT);
+   assert(event.waits == 1 && event.ms[0] == 100);
+   event = (__typeof__(event)){ .wake_ns = now + 240999999 };
+   assert(kk_timeline_wait(&dev, &sync.base, target, 0, now + 250000000) == VK_TIMEOUT);
+   assert(event.waits == 2 && event.ms[1] == 10);
+   puts("sync-poll: deadline and late wakeup checks passed");
 }
 #else
 #import <Metal/Metal.h>

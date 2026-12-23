@@ -9,6 +9,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
+#include <string.h>
+#include <pthread.h>
 
 #define CHECK(call) do { VkResult r = (call); if (r != VK_SUCCESS) { \
    fprintf(stderr, "%s: %d\n", #call, r); exit(1); } } while (0)
@@ -25,9 +27,27 @@ static int compare(const void *a, const void *b)
    return (x > y) - (x < y);
 }
 
+struct delayed {
+   PFN_vkSignalSemaphore signal;
+   VkDevice dev;
+   VkSemaphoreSignalInfo info;
+};
+
+static void *signal_later(void *arg)
+{
+   struct delayed *d = arg;
+   const struct timespec delay = {0, 2000000};
+   nanosleep(&delay, NULL);
+   CHECK(d->signal(d->dev, &d->info));
+   return NULL;
+}
+
+/* --many: wait on 31 pending timelines followed by the GPU's signal.
+ * The same readback must already be visible before the queue-idle wait. */
 int main(int argc, char **argv)
 {
-   if (argc != 2) return 2;
+   const int many = argc == 3 && !strcmp(argv[2], "--many");
+   if (argc != 2 && !many) return 2;
    void *lib = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
    if (!lib) { fprintf(stderr, "%s\n", dlerror()); return 1; }
    VkResult (*negotiate)(uint32_t *) = (void *)dlsym(lib, "vk_icdNegotiateLoaderICDInterfaceVersion");
@@ -51,8 +71,12 @@ int main(int argc, char **argv)
       .queueCount = 1, .pQueuePriorities = &priority };
    VkDeviceCreateInfo d = { .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
       .queueCreateInfoCount = 1, .pQueueCreateInfos = &q };
+   VkPhysicalDeviceTimelineSemaphoreFeatures tf = {
+      .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES, .timelineSemaphore = VK_TRUE };
+   if (many) d.pNext = &tf;
    VkDevice dev;
    CHECK(vkCreateDevice(gpu, &d, NULL, &dev));
+   DEVICE(vkCreateSemaphore) DEVICE(vkDestroySemaphore) DEVICE(vkWaitSemaphores) DEVICE(vkSignalSemaphore)
    DEVICE(vkGetDeviceQueue) DEVICE(vkCreateBuffer) DEVICE(vkGetBufferMemoryRequirements)
    DEVICE(vkAllocateMemory) DEVICE(vkBindBufferMemory) DEVICE(vkMapMemory)
    DEVICE(vkCreateCommandPool) DEVICE(vkAllocateCommandBuffers) DEVICE(vkBeginCommandBuffer)
@@ -94,6 +118,25 @@ int main(int argc, char **argv)
       .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT };
    VkSubmitInfo submit = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
       .commandBufferCount = 1, .pCommandBuffers = &cmd };
+   enum { events = 32 };
+   VkSemaphore sem[events];
+   uint64_t values[events], ready[frames], missed[frames];
+   VkSemaphoreWaitInfo wait = { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO,
+      .flags = VK_SEMAPHORE_WAIT_ANY_BIT, .semaphoreCount = events, .pSemaphores = sem, .pValues = values };
+   VkTimelineSemaphoreSubmitInfo timeline = { .sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO,
+      .signalSemaphoreValueCount = 1, .pSignalSemaphoreValues = &values[events-1] };
+   if (many) {
+      VkSemaphoreTypeCreateInfo ti = { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO,
+         .semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE };
+      VkSemaphoreCreateInfo ci = { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, .pNext = &ti };
+      for (unsigned i = 0; i < events; ++i) {
+         CHECK(vkCreateSemaphore(dev, &ci, NULL, &sem[i]));
+         values[i] = 1;
+      }
+      submit.pNext = &timeline;
+      submit.signalSemaphoreCount = 1;
+      submit.pSignalSemaphores = &sem[events-1];
+   }
    uint64_t cpu[frames], total[frames];
    for (unsigned n = 0; n < frames + 8; n++) {
       uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
@@ -106,8 +149,10 @@ int main(int argc, char **argv)
                            0, 1, &barrier, 0, NULL, 0, NULL);
       CHECK(vkEndCommandBuffer(cmd));
       uint64_t recorded = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+      if (many) values[events-1] = n + 1;
       CHECK(vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE));
-      CHECK(vkQueueWaitIdle(queue));
+      if (many) CHECK(vkWaitSemaphores(dev, &wait, 2000000000ull));
+      else CHECK(vkQueueWaitIdle(queue));
       uint64_t done = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
       for (unsigned j = 0; j < chunks * words; j++) {
          if (((uint32_t *)mapping)[j] != (n + 1) * 1000000u + j) {
@@ -115,14 +160,46 @@ int main(int argc, char **argv)
             return 1;
          }
       }
+      if (many) {
+         CHECK(vkQueueWaitIdle(queue));
+         uint64_t t = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+         CHECK(vkWaitSemaphores(dev, &wait, 0));
+         uint64_t u = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+         ++values[events-1];
+         if (vkWaitSemaphores(dev, &wait, 0) != VK_TIMEOUT) return 1;
+         uint64_t v = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+         if (n >= 8) { ready[n-8] = u-t; missed[n-8] = v-u; }
+      }
       CHECK(vkResetCommandPool(dev, pool, 0));
       if (n < 6) vkTrimCommandPool(dev, pool, 0);
       if (n >= 8) { cpu[n-8] = recorded - start; total[n-8] = done - start; }
    }
    qsort(cpu, frames, sizeof(*cpu), compare);
    qsort(total, frames, sizeof(*total), compare);
-   printf("trim-upload: ok, %d samples, record p50/p99 %.3f/%.3f ms, through idle p50/p99 %.3f/%.3f ms\n",
-          frames, cpu[59] / 1e6, cpu[118] / 1e6, total[59] / 1e6, total[118] / 1e6);
+   if (many) {
+      qsort(ready, frames, sizeof(*ready), compare);
+      qsort(missed, frames, sizeof(*missed), compare);
+      struct delayed signal = {vkSignalSemaphore, dev, {
+         .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO, .semaphore = sem[7], .value = 1 }};
+      pthread_t thread;
+      if (pthread_create(&thread, NULL, signal_later, &signal)) return 1;
+      CHECK(vkWaitSemaphores(dev, &wait, UINT64_MAX));
+      if (pthread_join(thread, NULL)) return 1;
+      wait.flags = 0;
+      if (vkWaitSemaphores(dev, &wait, 0) != VK_TIMEOUT) return 1;
+      for (unsigned i = 0; i < events; ++i) {
+         if (i == 7) continue;
+         signal.info.semaphore = sem[i];
+         signal.info.value = values[i];
+         CHECK(vkSignalSemaphore(dev, &signal.info));
+      }
+      CHECK(vkWaitSemaphores(dev, &wait, 0));
+      for (unsigned i = 0; i < events; ++i) vkDestroySemaphore(dev, sem[i], NULL);
+      printf("many: last ready %.3f/%.3f us, none ready %.3f/%.3f us, GPU readback + delayed signal + all ok\n",
+             ready[59] / 1e3, ready[118] / 1e3, missed[59] / 1e3, missed[118] / 1e3);
+   }
+   printf("trim-upload: ok, %d samples, record p50/p99 %.3f/%.3f ms, through %s p50/p99 %.3f/%.3f ms\n",
+          frames, cpu[59] / 1e6, cpu[118] / 1e6, many ? "wait-any" : "idle", total[59] / 1e6, total[118] / 1e6);
    vkDestroyCommandPool(dev, pool, NULL);
    vkUnmapMemory(dev, mem);
    vkDestroyBuffer(dev, buffer, NULL);

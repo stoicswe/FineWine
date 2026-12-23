@@ -27,7 +27,7 @@ static void mtl_residency_set_request_residency(struct set *s)
 }
 
 struct kk_cmd_bo { void *bo; struct list_head link; };
-struct kk_cmd_pool { struct list_head free_bos; unsigned num_free_bos; };
+struct kk_cmd_pool { struct list_head free_bos; unsigned num_free_bos, idle_bos; };
 typedef int VkResult;
 #define VK_SUCCESS 0
 static unsigned created, destroyed;
@@ -56,6 +56,33 @@ static void frame(struct kk_cmd_pool *pool, unsigned count)
    }
    kk_cmd_pool_free_bo_list(pool, &bos);
    assert(list_is_empty(&bos));
+}
+
+/* After a burst, a small frame should always reuse the hot subset. Count
+ * actual backing objects touched, not the reserved capacity of the pool. */
+static unsigned post_burst(struct kk_cmd_pool *pool)
+{
+   struct kk_cmd_bo *seen[KK_CMD_POOL_BO_MAX];
+   unsigned count = 0;
+   frame(pool, KK_CMD_POOL_BO_MAX);
+   for (unsigned n = 0; n < 120; ++n) {
+      struct list_head bos;
+      list_inithead(&bos);
+      for (unsigned i = 0; i < 4; ++i) {
+         struct kk_cmd_bo *bo;
+         assert(kk_cmd_pool_alloc_bo(pool, &bo) == VK_SUCCESS);
+         unsigned j = 0;
+         while (j < count && seen[j] != bo) ++j;
+         if (j == count) {
+            assert(count < KK_CMD_POOL_BO_MAX);
+            seen[count++] = bo;
+         }
+         list_addtail(&bo->link, &bos);
+      }
+      kk_cmd_pool_free_bo_list(pool, &bos);
+   }
+   kk_cmd_pool_destroy_bos(pool);
+   return count;
 }
 
 static void *submit(void *p)
@@ -105,5 +132,25 @@ int main(void)
    assert(set.committed == 6);
    printf("submit-reuse: after trim %u new BOs/120 frames, %u retained after overflow, %u commits/2052 submits\n",
           fresh, retained, set.commits);
-   return fresh != 8 || retained != KK_CMD_POOL_BO_MAX || pool.num_free_bos || set.commits != 5;
+   frame(&pool, 32);
+   kk_cmd_pool_sweep_uploads(&pool);
+   assert(pool.num_free_bos == 32 && pool.idle_bos == 32);
+   unsigned stamp = created;
+   for (unsigned n = 0; n < 16; ++n) {
+      frame(&pool, 4);
+      kk_cmd_pool_sweep_uploads(&pool);
+      assert(pool.num_free_bos == (n < 12 ? 30 - 2 * n : 8));
+   }
+   assert(created == stamp);
+   printf("idle sweep: 32 -> %u BOs; %u recreated\n", pool.num_free_bos, created - stamp);
+   frame(&pool, 32);
+   kk_cmd_pool_sweep_uploads(&pool);
+   assert(pool.num_free_bos == 32);
+   kk_cmd_pool_destroy_bos(&pool);
+   kk_cmd_pool_sweep_uploads(&pool);
+   assert(!pool.idle_bos);
+   unsigned touched = post_burst(&pool);
+   printf("post-burst: %u distinct BOs over 120 four-BO frames\n", touched);
+   return fresh != 8 || retained != KK_CMD_POOL_BO_MAX || pool.num_free_bos || set.commits != 5 ||
+          touched != 4 || created != destroyed;
 }

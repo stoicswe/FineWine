@@ -54,6 +54,52 @@ static int measure(const char *name, reader read_fn, const BYTE *p, unsigned loa
     return 0;
 }
 
+/* Distinct guest instructions with the same 0023 index. Each function
+ * returns the last byte read. The loop keeps the indirect call out of
+ * the measured hot path. Use a separate guest page for each function. */
+static int colliding_sites(BYTE *p)
+{
+    static const BYTE loop[] = {
+        0x0f, 0xb6, 0x01,       /* movzx eax, byte ptr [rcx] */
+        0xff, 0xca,             /* dec edx */
+        0x75, 0xf9,             /* jnz loop */
+        0xc3                    /* ret */
+    };
+    enum { sites = 8, stride = 16384, size = sites * stride };
+    reader fn[sites];
+    BYTE *mem = VirtualAlloc(NULL, 2 * size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    BYTE *code = (BYTE *)(((ULONG_PTR)mem + size - 1) & ~(ULONG_PTR)(size - 1));
+    LARGE_INTEGER freq, start, end;
+    DWORD old;
+    CHECK(mem);
+    for (unsigned i = 0; i < sites; ++i)
+    {
+        BYTE *base = code + i * stride;
+        /* i in bits 14..16 cancels i in bits 0..2 of the old hash. */
+        unsigned offset = 0x800 + i;
+        CHECK(offset + sizeof(loop) <= stride);
+        memcpy(base + offset, loop, sizeof(loop));
+        fn[i] = (reader)(base + offset);
+    }
+    CHECK(VirtualProtect(code, size, PAGE_EXECUTE_READ, &old));
+    CHECK(FlushInstructionCache(GetCurrentProcess(), code, size));
+    for (unsigned i = 0; i < sites; ++i) CHECK(fn[i](p, 256) == 37);
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&start);
+    for (unsigned i = 0; i < sites; ++i) CHECK(fn[i](p, 262144 / sites) == 37);
+    QueryPerformanceCounter(&end);
+    printf("%-34s %9.3f ms\n", "mixed colliding sites 256K",
+           1000.0 * (end.QuadPart - start.QuadPart) / freq.QuadPart);
+    /* Cool one slot using ordinary reads. All its neighbours must still
+     * return current values, and the cooled slot has to work again too. */
+    p[0x4000] = 91;
+    CHECK(fn[1](p + 0x4000, 32768) == 91);
+    *p = 63;
+    for (unsigned i = 0; i < sites; ++i) CHECK(fn[i](p, 1024) == 63);
+    CHECK(VirtualFree(mem, 0, MEM_RELEASE));
+    return 0;
+}
+
 int main(void)
 {
     BYTE *p = VirtualAlloc(NULL, 0x10000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
@@ -65,6 +111,7 @@ int main(void)
     CHECK(!measure("mixed scalar 256K", scalar, p + 3, 1));
     CHECK(!measure("mixed vector 256K", vector, p + 3, 1));
     CHECK(!measure("mixed 16 sites 256K", many, p + 3, 16));
+    CHECK(!colliding_sites(p + 3));
     CHECK(VirtualFree(p, 0, MEM_RELEASE));
     return 0;
 }

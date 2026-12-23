@@ -546,6 +546,9 @@ Doc numbers below refer to [`docs/project-information/`](../docs/project-informa
 | `0184` | win32u, winemac: hide the resize frame around client-drawn captions | FineWine |
 | `0185` | ntdll: keep low-fragmentation heap groups separate from ordinary allocations | FineWine |
 | `0186` | winemac: pin the native pointer in a hidden fullscreen camera and recover across activation | FineWine |
+| `0187` | winemac: hand off fullscreen focus before the first click after launch | FineWine |
+| `0188` | ntdll: correlate long direct MSync waits with handled memory faults | FineWine |
+| `0189` | ntdll: separate repeated mixed read faults from ineligible loads and alias fills | FineWine |
 
 Not in the folder: `0089` (never used), `0104` and `0125` (upstream in Wine 12), `0105` (folded into `0015`).
 
@@ -1464,6 +1467,33 @@ input-method ones:
   or a system grab. Release the pin for visible menus, explicit unlocks, narrower
   clips, dragging and focus loss. `tests/winemac/run-fullscreen-cursor.sh` simulates
   these transitions. A fullscreen gameplay retest confirmed that the pointer stays locked.
+- `0187-winemac-hand-off-fullscreen-focus-before-the-first-click.patch`: after a launcher
+  hands off to a fullscreen GPU window, AppKit can have a key window while Wine still
+  routes raw input to the previous foreground queue. Recheck the current key window
+  after activation, GPU setup and fullscreen entry. Only a real press can fill an empty
+  key slot. Request focus before sending the press, but restore clipping and center the
+  camera afterwards. `FINEWINE_ACTIVATION_FIXES=0` disables the new early handoff.
+  `tests/winemac/run-fullscreen-cursor.sh` simulates first clicks and late activation.
+  To retest in a game, start it from its launcher, stay in the game without switching
+  apps or pressing a key, click a menu item once, then check camera capture and release.
+- `0188`: with `FINEWINE_STALL_TRACE=1` and MSync on Apple silicon, log completed
+  direct single-object waits of at least 100 ms on named GameThread, RenderThread
+  and RHIThread threads. Match `FineWine wait` by PID and overlapping uptime
+  microseconds with `0083`'s `callback_us`. Each wait samples process-wide
+  SIGBUS/SIGSEGV handler counts by role and handling path, not disk page-ins.
+  Overlapping waits can count the same faults. A signal candidate is a recent
+  local notification for the same object, not proof of the waking thread.
+  A missing line cannot exclude short repeated waits, other paths or a wait
+  still in progress. Build `tests/runtime/stall-trace.c` for x64 and run with
+  tracing on and off. Expect a render event with at least 128 mixed stores and an RHI
+  timeout only when enabled. This switch is for diagnosis, not benchmarks.
+- `0189`: partition the same mixed read faults into guest-page splits, paired or
+  oversized loads, unrecognized emulator contexts, warming host PCs, notifications
+  and subsequent faults at already reported host PCs. The last group does not
+  establish why the translation still faults. `alias_fills` counts new single-host-page
+  aliases (including writes), not all cache lookups or disk page-ins. No guest address
+  or bytes are logged. `stall-trace.c` also performs 128 split reads and warms a
+  regular mixed load. The six counters should sum to `mixed_load`.
 
 Dropped in the move to Wine 12.0-rc1 because upstream has them (doc 54): `0104` (msi: x64 custom
 actions in an x64/ARM64EC custom action server on ARM64; upstream a1e2ee08) and `0125` (win32u:
@@ -1509,6 +1539,7 @@ in both precision modes.
 | `0022` | avoid repeated faults checking writable x64 code on mixed host pages |
 | `0023` | specialize repeated x64 scalar and vector reads on mixed host pages |
 | `0024` | code buffers writable and executable at once on macOS (MAP_JIT through runtime 0170, write scopes around every code-buffer write; `FEX_JITBUFFERS=0` turns it off) |
+| `0025` | retain colliding hot x64 load sites in the checked-read table |
 
 - `0001-arm64ec-read-the-teb-from-thread-specific-data-on-macos.patch` replaces FEX's ten reads
   of the TEB through x18 with the thread-specific data lookup the runtime uses.
@@ -1627,6 +1658,14 @@ in both precision modes.
   cached code, linking, unlinking and the unaligned-atomic backpatch. Other threads keep running
   the buffer while one writes, without a fault. `tests/runtime/code-buffer-churn.c` (8 threads,
   32,000 blocks) covers x64 and 32-bit, with and without `FEX_JITBUFFERS=0`.
+- `0025`: the direct-mapped table in `0023` permanently excluded a second guest
+  instruction with the same index, even if the first instruction had cooled.
+  Probe up to 16 slots in a 32K-entry table. Keep full tags and stable IDs so old
+  translations cannot retire another site. This lookup runs during translation
+  and feedback, not on each guest read. `tests/runtime/bench-mixed-read.c` places
+  eight loads at guest addresses with identical old indices, cools one and checks
+  updated data. Compare the timed loop with counters off, then compare `read` and
+  `hit` with `FINEWINE_MIXED_STATS=1`. This is a collision test, not a frame-time test.
 
 ## `dxmt/` — Direct3D 10 and 11 on Metal
 
@@ -2016,6 +2055,19 @@ user's decision). See [37-kosmickrisp-and-vkd3d-proton.md](../docs/project-infor
 | `0068` | initialize the upload pool count and free cached buffers on release-resources resets | FineWine |
 | `0069` | skip expired Metal waits on events that have not reached their target | FineWine |
 | `0070` | reuse recently bound dynamic Metal depth/stencil states | FineWine |
+| `0071` | share Metal timestamp heaps across logical query pools | [FineWine #218](https://github.com/stoicswe/FineWine/pull/218), adapted |
+| `0072` | drain archive scan temporaries per chunk | FineWine |
+| `0073` | reuse hot upload buffers and pair half-heap updates | FineWine |
+| `0074` | detect sustained task paging for idle allocator trimming | FineWine |
+| `0075` | gradually release upload heaps unused across allocator sweeps | FineWine |
+| `0076` | match the worst shown interval to its own VM and preparation data | FineWine |
+| `0077` | retire idle Metal command allocators away from the recording thread | FineWine |
+| `0078` | keep recent paging evidence across one bounded stall and count the long tail | FineWine |
+| `0079` | scan timeline values before a wait-any and respect deadlines after late wakeups | FineWine |
+| `0080` | split the worst displayed preparation gap around the matching image acquire | FineWine |
+| `0081` | serialize simultaneous Metal allocator expiry on a bounded background queue | FineWine |
+| `0082` | compare process signals and CPU time in the worst shown interval with regular intervals | FineWine |
+| `0083` | pair shown callbacks with Wine wait timestamps | FineWine |
 
 - `0001-kk-transform-feedback.patch`: VK_EXT_transform_feedback, which vkd3d-proton will not
   create a device without ("Lacking support for transform feedback") and Direct3D stream
@@ -2569,6 +2621,103 @@ Each patch says how it was checked; all four are FineWine's own.
   with and without `FW_KK_HOT_CACHE=0`. It checks GPU readback through a 256-state
   sweep and repeated changes among four states. The timer measures CPU recording
   only; use the displayed intervals from `0064` for game comparisons.
+- `0071`: adapt PR #218 (d5cb0f2). With `0035`, each logical 8192-entry timestamp
+  heap still took two Metal counter heaps even before a write. The 17th could fail
+  with `E_OUTOFMEMORY` despite free memory. Pool entries by device (8 × 4096),
+  release on command buffer reset/destruction, and resolve into the logical pool as
+  before. Capture and exhausted counters yield zero for every view, not a valid
+  timing. Run `tests/runtime/d3d12-timestamps.c` with no argument and with `--many`
+  (40 simultaneous heaps and writes in the first, middle and last). This allocation
+  test does not create a swapchain or require a particular MetalFX setting.
+- `0072`: drain autoreleased temporaries per archive chunk. Retained archives, index
+  ownership and eviction order are unchanged. Check `pipeline-archive.m` across restarts.
+- `0073`: return idle upload BOs to the front. After a large burst the four-BO loop
+  in `run-submit-reuse.sh` touches four distinct BOs rather than cycling through 32.
+  Pair 64 KiB updates so small dispatch roots no longer separate every pair. In
+  `pool-upload.c`, 32 full updates use 17 rather than 32 BOs. `trim-upload.c` checks
+  the contents after resets and trims. These are backing objects, not measured RSS.
+- `0074`: monitor pressure for allocator retirement only. Two consecutive
+  windows of at least 0.5 s with ≥6 intervals, ≥50% with task swap-ins,
+  ≥8192 decompressions/s and at least one interval over 50 ms activate the
+  detector. Four quiet windows per level release it. A hidden window or invalid
+  sample resets the estimate; see `0078` for gaps. Pressure never changes the
+  application's requested presentation duration or mode. Run
+  `tests/kosmickrisp/swap-pressure.c` to exercise the detector.
+- `0075`: at the existing once-per-second allocator sweep, release at most two BOs
+  from the idle tail beyond four spare. No background thread or sweep of inactive
+  pools. `run-submit-reuse.sh` exercises a burst, sustained smaller frames, a new
+  burst and explicit trim.
+- `0076`: with stats enabled, `FineWine worst shown` reports the longest interval's
+  own preparation gap, presentation latency and acquire time in ms when it exceeded
+  100 ms. Missing times are -1. VM deltas, GPU and compiler activity are task-wide
+  observations between callbacks, not durations or causes.
+  `frame-stats.c` checks that independent maxima never leak into this record.
+- `0077`: `FW_KK_TRIM_IDLE_ALLOCATORS=pressure` permits background release for
+  two seconds after a visible submission with `0074`'s pressure detector active. Off by
+  default. Only idle 8–64 MiB allocators untouched since the previous sweep are
+  candidates for extra eviction; keep the newest spare and the whole active set.
+  Try one extra eviction per pool sweep, at least 100 ms apart across pools.
+  Ordinary age expiry still applies (see `0081` for simultaneous releases).
+  Workers never access the pool or its allocation table. The device drains
+  its dispatch group after queue teardown.
+  `sh tests/kosmickrisp/idle-allocator.sh <mesa>` checks admission and lifetime.
+  For a headless comparison, pass `--burst` after the dylib to `depth-reuse.c`
+  with the option `0` then `1` (allow even without paging). On M5, six 18.6 MiB
+  allocators were freed; task footprint after light work was 255 vs 143 MiB,
+  though Vulkan heap usage reported about 6 MiB in both. Rebuilding on a new
+  burst can cost extra recording time. This is not a gameplay measurement.
+- `0078`: for a visible gap over 0.5 s and at most 2.5 s, carry the active sample
+  window once if it already has six or more samples meeting the swap-in fraction
+  and decompression rate thresholds, and swap-ins also occurred during the gap.
+  The gap counts as late but contributes no page totals or time to the rate.
+  Otherwise restart the estimate. Shown statistics always retain visible stalls.
+  The worst-interval line now includes the task footprint at the second callback
+  (MiB, valid with `vm_valid`), and window counts over 250 ms and over 1 s.
+  Test with `swap-pressure.c` and `frame-stats.c`.
+- `0079`: for multi-timeline wait-any, skip pending events using `signaledValue`
+  and confirm a hit with a Metal wait. After two unsuccessful scans, request
+  sleeps of at most 50 µs within the deadline instead of continuously polling.
+  Scheduling can make actual wakeups later. Wait-all still uses a shared absolute
+  deadline. A finite single wait now accounts for late wakeups between 100 ms
+  slices. `sync-poll.sh <mesa> --metal` covers deadline arithmetic and visibility;
+  `trim-upload.c <dylib> --many` checks GPU writes before queue idle, a delayed
+  CPU signal, wait-all and zero-time polls over 32 timelines. On M5, a ready
+  last event took 210 vs 0.33 µs (median of six run medians). This is a sync
+  benchmark, not a measurement of frame time.
+- `0080`: with stats on, `worst_ms(before_acquire/in_acquire/after_acquire)`
+  splits the worst pair's preparation gap at entry to and return from the second
+  image's Metal WSI acquire. `in_acquire` includes upscale setup, drawable fetch,
+  binding and blit recording. The original `acquire` field is the fetch alone;
+  do not add it again. `before_acquire` is -1 for an image acquired ahead of
+  the previous preparation. Endpoints are carried by value in the token. The
+  first and last segments may include application and queue work, not just WSI.
+  `frame-stats.c` tests ordered, overlapping and unavailable samples.
+- `0081`: under the same opt-in and pressure gate as `0077`, already-expired
+  allocators bypass the discretionary trim throttle. A serial queue per device
+  charges at least 8 MiB per job until release completes (256 MiB total, at most
+  32 jobs). A full queue, an oversized allocator or a job allocation failure
+  falls back to synchronous expiry. Optional trims skip a busy queue. Run
+  `idle-allocator.sh <mesa>` with and without `SANITIZE=thread` for stalled
+  disposal, concurrent admission and teardown tests. For accelerated expiry,
+  run `depth-reuse <dylib> --expiry` in a private HOME with
+  `FW_KK_TRIM_IDLE_ALLOCATORS=1 FW_KK_ALLOCATOR_KEEP_MB=8 FW_KK_ALLOCATOR_BIG_S=1`.
+  These are test settings, not the default 64 MiB / 10 s thresholds. On M5
+  the median of six runs' worst light submissions (reset through GPU idle,
+  192 samples per run) fell from 24.45 to 4.47 ms. The first heavy submission
+  after regrowth still took 36.40 ms. Neither includes the deliberate setup
+  sleeps. This test does not create swap pressure or measure displayed frames.
+- `0082`: with `FW_KK_COMPILE_STATS=1`, `FineWine task activity` reports
+  `getrusage(RUSAGE_SELF)` deltas for the worst displayed interval and the
+  total for valid intervals of at most 50 ms in that window. Divide each
+  by its own elapsed time before comparing. Skip a worst sample with `valid=0`
+  or a baseline with `regular_ms=0`. CPU times sum across threads and can
+  exceed elapsed time. Signals include unrelated deliveries; these are not
+  counts of page-ins, mixed-page reads or time spent waiting for swap.
+  `frame-stats.c` covers counter inversion, missing data and baseline isolation.
+- `0083`: with stats enabled, the task activity line includes `pid` and both
+  `callback_us` endpoints on Wine `0188`'s uptime clock. Compare only ordered
+  pairs. Callback delays can skew overlap; use the original Metal shown times
+  for displayed intervals, not the difference between these callback stamps.
 
 ## `vkd3d-proton/` — Direct3D 12 on KosmicKrisp
 

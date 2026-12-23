@@ -40,6 +40,8 @@ static NSArray *screens;
 @property (retain) FakeScreen *screen;
 @property (retain) WineContentView *contentView;
 @property BOOL isVisible, isMiniaturized, isOnActiveSpace, disabled, noForeground;
+@property BOOL preventsAppActivation;
+@property (retain) WineWindow *attachedSheet;
 @property NSWindowStyleMask styleMask;
 @property NSInteger level;
 @property (nonatomic) NSRect frame, mouseConfinementRect;
@@ -60,7 +62,7 @@ static NSArray *screens;
 @end
 #define NSWindow WineWindow
 @interface FakeApp : NSObject
-@property (retain) WineWindow *keyWindow;
+@property (retain) WineWindow *keyWindow, *modalWindow;
 @property (retain) NSArray *windows;
 @property BOOL isActive;
 @end
@@ -92,7 +94,26 @@ static int warps, geometryUpdates, detaches, sends, sentX, sentY, associatedWarp
 static BOOL raw_mouse, associated = YES, coalescing = YES, failWarp, failDetach;
 static CGPoint pointer = {300, 649};
 static unsigned sentFlags;
-static NSInteger sentWindow;
+static NSInteger sentWindow, focusTarget, requestedAtSend;
+static int focusRequests, keyRequests;
+static WineWindow *frontWindow;
+static BOOL rejectKey, activationFixes = YES;
+static BOOL macdrv_finewine_activation_fixes(void) { return activationFixes; }
+/* A successful makeKeyWindow sends windowDidBecomeKey to the driver. */
+@interface WineWindow (ClickFocus)
+- (BOOL)canBecomeKeyWindow;
+- (void)makeKeyWindow;
+@end
+@implementation WineWindow (ClickFocus)
+- (BOOL)canBecomeKeyWindow { return !rejectKey; }
+- (void)makeKeyWindow
+{
+    keyRequests++;
+    app.keyWindow = self;
+    focusRequests++;
+    focusTarget = self.windowNumber;
+}
+@end
 @interface Mouse : NSObject
 @property CGFloat deltaX, deltaY;
 @property NSEventType type;
@@ -142,6 +163,7 @@ static CGPoint cgpoint_win_from_mac(CGPoint pt) { return retina_on ? CGPointMake
 static void macdrv_send_mouse_input(NSInteger win, unsigned flags, int x, int y, unsigned data, unsigned long t, void *raw)
 {
     sends++;
+    requestedAtSend = focusTarget;
     sentWindow = win;
     sentFlags = flags;
     sentX = x;
@@ -230,9 +252,8 @@ static WineApplicationController *controller;
 
 /* The event tap isn't installed by the native-only guard. */
 #define WineEventTapClipCursorHandler NSClassFromString(@"WineEventTapClipCursorHandler")
-static int focusRequests;
-static NSInteger focusTarget;
 @implementation WineApplicationController
+- (WineWindow *)frontWineWindow { return frontWindow; }
 - (void)windowGotFocus:(WineWindow *)window { focusRequests++; focusTarget = window.windowNumber; }
 + (instancetype)sharedController { return controller; }
 - (void)flipRect:(NSRect*)rect { rect->origin.y = 949 - NSMaxY(*rect); }
@@ -241,6 +262,11 @@ static NSInteger focusTarget;
 - (double)ticksForEventTime:(double)t { return t; }
 - (CGFloat)primaryScreenHeight { return 949; }
 #include "mac.inc"
+/* Cases below that exercise just the post-delivery clip/warp step. */
+- (void)checkPostClick:(WineWindow *)window
+{
+    [self finewineCursorClick:window serial:++cursorClickSerial retries:20 requestFocus:YES];
+}
 @end
 
 static BOOL grab_pointer = YES;
@@ -317,6 +343,7 @@ int main(void)
         app = [FakeApp new];
         app.isActive = YES;
         app.windows = @[panel, key];
+        frontWindow = key;
         app.keyWindow = key;
         arrow = currentCursor = [NSCursor new];
         invisible = [NSCursor new];
@@ -346,6 +373,8 @@ int main(void)
         assert(sends == 1 && sentFlags == (MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_LEFTDOWN));
         assert(sentWindow == key.windowNumber && sentX == 600 && sentY == 1298);
         assert(focusRequests == 1 && focusTarget == key.windowNumber && controller->lastTargetWindow == key);
+        /* Raw input uses the server foreground queue at send time. */
+        assert(requestedAtSend == key.windowNumber);
         assert(!warps && associated);
         active.active = key.windowNumber;
         if (pending) advance();
@@ -353,9 +382,115 @@ int main(void)
         button.type = NSEventTypeLeftMouseUp;
         [controller handleMouseButton:button];
         assert(sends == 2 && sentFlags == (MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_LEFTUP));
+        /* The launcher handed off to a visible app with no key window.
+         * Nothing else will make it key: no keyboard, motion or Cmd-Tab. */
+        active.active = panel.windowNumber;
+        app.keyWindow = nil;
+        focusTarget = panel.windowNumber;
+        button.type = NSEventTypeLeftMouseDown;
+        [controller handleMouseButton:button];
+        assert(app.keyWindow == key && keyRequests == 1);
+        assert(focusRequests == 2 && requestedAtSend == key.windowNumber);
+        assert(sends == 3 && sentX == 600 && sentY == 1298 && !warps);
+        active.active = key.windowNumber;
+        if (pending) advance();
+        button.type = NSEventTypeLeftMouseUp;
+        [controller handleMouseButton:button];
+        assert(sends == 4 && sentFlags == (MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_LEFTUP));
+        assert(!pending && associated && !warps);
+
+        /* The click can also beat activation. AppKit never chooses a key
+         * window on its own when mouse look consumes the event. */
+        app.isActive = NO;
+        app.keyWindow = nil;
+        active.active = panel.windowNumber;
+        button.type = NSEventTypeLeftMouseDown;
+        [controller handleMouseButton:button];
+        assert(pending && !app.keyWindow && keyRequests == 1 && sends == 5);
+        app.isActive = YES;
+        advance();
+        assert(app.keyWindow == key && keyRequests == 2 && focusRequests == 3);
+        active.active = key.windowNumber;
+        if (pending) advance();
+        button.type = NSEventTypeLeftMouseUp;
+        [controller handleMouseButton:button];
+        assert(!pending && sends == 6 && !warps && associated);
+
+        /* A deferred activation/Metal callback must not manufacture a click,
+         * choose a window, or steal an existing capture or dialog's focus. */
+        active.active = panel.windowNumber;
+        app.keyWindow = nil;
+        assert(![controller finewineSyncGameFocus:nil] && !app.keyWindow);
+        rejectKey = YES;
+        assert(![controller finewineSyncGameFocus:key] && !app.keyWindow);
+        rejectKey = NO;
+        app.keyWindow = panel;
+        assert(![controller finewineSyncGameFocus:key] && app.keyWindow == panel);
+        app.keyWindow = key;
+        app.isActive = NO;
+        assert(![controller finewineSyncGameFocus:nil]);
+        app.isActive = YES;
+        activationFixes = NO;
+        assert(![controller finewineSyncGameFocus:nil]);
+        activationFixes = YES;
+        key.disabled = YES;
+        assert(![controller finewineSyncGameFocus:nil]);
+        key.disabled = NO;
+        key.preventsAppActivation = YES;
+        assert(![controller finewineSyncGameFocus:nil]);
+        key.preventsAppActivation = NO;
+        controller->mouseCaptureWindow = panel;
+        assert(![controller finewineSyncGameFocus:nil]);
+        controller->mouseCaptureWindow = nil;
+        controller->windowsBeingDragged = [NSSet setWithObject:key];
+        assert(![controller finewineSyncGameFocus:nil]);
+        controller->windowsBeingDragged = nil;
+        app.modalWindow = panel;
+        assert(![controller finewineSyncGameFocus:nil]);
+        app.modalWindow = nil;
+        key.attachedSheet = panel;
+        assert(![controller finewineSyncGameFocus:nil]);
+        key.attachedSheet = nil;
+        key->enteringFullScreen = YES;
+        assert(![controller finewineSyncGameFocus:nil]);
+        key->enteringFullScreen = NO;
+        surface.metalView = NO;
+        assert(![controller finewineSyncGameFocus:nil]);
+        surface.metalView = YES;
+        assert(focusRequests == 3 && keyRequests == 2 && sends == 6);
+        assert([controller finewineSyncGameFocus:nil]);
+        active.active = key.windowNumber;
+        assert(![controller finewineSyncGameFocus:nil]);
+        assert(focusRequests == 4 && keyRequests == 2 && sends == 6 && !warps);
+
+        /* A different window coming forward, then a modal dialog, must
+         * prevent a late activation retry from selecting the old game. */
+        app.keyWindow = nil;
+        app.isActive = NO;
+        button.type = NSEventTypeLeftMouseDown;
+        [controller handleMouseButton:button];
+        frontWindow = panel;
+        app.isActive = YES;
+        advance();
+        assert(!app.keyWindow && pending && keyRequests == 2);
+        app.modalWindow = panel;
+        frontWindow = key;
+        advance();
+        assert(!app.keyWindow && !pending && keyRequests == 2);
+        app.modalWindow = nil;
+        button.type = NSEventTypeLeftMouseUp;
+        [controller handleMouseButton:button];
+        button.wine_commandKeyDown = YES;
+        button.type = NSEventTypeLeftMouseDown;
+        [controller handleMouseButton:button];
+        button.type = NSEventTypeLeftMouseUp;
+        [controller handleMouseButton:button];
+        assert(!app.keyWindow && !pending && focusRequests == 4 && sends == 10);
+        button.wine_commandKeyDown = NO;
+        app.keyWindow = key;
         sends = 0;
         send_clip(SET_CURSOR_CLIP | SET_CURSOR_FSCLIP, desktop);
-        [controller finewineCursorClick:key];
+        [controller checkPostClick:key];
         check_rect(key, NSZeroRect);
         [controller hideCursor];
         check_rect(key, NSMakeRect(755.5, 474, 1, 1));
@@ -366,7 +501,7 @@ int main(void)
         [controller finewineUpdateCursorClip:NULL];
         assert(detaches == 1);
         associated = YES; /* a system grab ended, but the pointer didn't move */
-        [controller finewineCursorClick:key];
+        [controller checkPostClick:key];
         assert(warps == 1 && detaches == 2 && !associated);
         Mouse *move = [Mouse new];
         move.type = NSEventTypeMouseMoved;
@@ -379,7 +514,7 @@ int main(void)
         [controller handleMouseMove:move];
         assert(sentX == 3 && sentY == -6);
         pointer = CGPointMake(800, 946); /* stale lock after the pointer escaped */
-        [controller finewineCursorClick:key];
+        [controller checkPostClick:key];
         assert(warps == 2 && !associated && CGPointEqualToPoint(pointer, center));
         [controller setCursorPosition:CGPointMake(100, 225)];
         assert(warps == 2 && CGPointEqualToPoint(pointer, center));
@@ -391,18 +526,18 @@ int main(void)
         check_rect(key, inner);
         int writes = key.writes;
         send_clip(SET_CURSOR_CLIP, desktop);
-        [controller finewineCursorClick:key];
+        [controller checkPostClick:key];
         assert(key.writes == writes && !warps);
         key.mouseConfinementRect = NSZeroRect;
-        [controller finewineCursorClick:key];
+        [controller checkPostClick:key];
         check_rect(key, inner);
         leave_game(key);
         send_clip(SET_CURSOR_CLIP | SET_CURSOR_FSCLIP, desktop);
-        [controller finewineCursorClick:key];
+        [controller checkPostClick:key];
         check_rect(key, inner);
         assert(server.clip_flags == SET_CURSOR_CLIP && !panel.writes);
         unlock();
-        [controller finewineCursorClick:key];
+        [controller checkPostClick:key];
         check_rect(key, NSZeroRect);
 
         CGRect tight = CGRectMake(1511, 948, 2, 2);
@@ -412,7 +547,7 @@ int main(void)
         assert(controller.cursorClipLocksWindows && warps == 1);
         [controller hideCursor];
         key.mouseConfinementRect = NSZeroRect;
-        [controller finewineCursorClick:key];
+        [controller checkPostClick:key];
         check_rect(key, local);
         assert(warps == 1 && !panel.writes);
         send_clip(SET_CURSOR_CLIP | SET_CURSOR_FSCLIP, desktop);
@@ -420,30 +555,30 @@ int main(void)
         [controller unhideCursor];
         leave_game(key);
         app.keyWindow = panel;
-        [controller finewineCursorClick:panel];
+        [controller checkPostClick:panel];
         check_rect(panel, NSZeroRect);
         app.keyWindow = key;
         [controller finewineUpdateCursorClip:NULL];
         check_rect(key, NSZeroRect);
-        [controller finewineCursorClick:key];
+        [controller checkPostClick:key];
         check_rect(key, local);
         assert(CGRectEqualToRect(request, tight));
         leave_game(key);
         unlock(); /* release from the game while no native clip is installed */
-        [controller finewineCursorClick:key];
+        [controller checkPostClick:key];
         check_rect(key, NSZeroRect);
         send_clip(SET_CURSOR_CLIP, tight);
         leave_game(key);
         CGRect pixel = CGRectMake(1511, 949, 1, 1);
         send_clip(SET_CURSOR_CLIP, pixel);
-        [controller finewineCursorClick:key];
+        [controller checkPostClick:key];
         check_rect(key, NSMakeRect(755.5, 474, 0.5, 0.5));
         CGPoint point = CGPointMake(-50, 1000);
         [controller->clipCursorHandler clipCursorLocation:&point];
         assert(CGPointEqualToPoint(point, CGPointMake(755.5, 474.5)));
         leave_game(key);
         server.foreground_pid++;
-        [controller finewineCursorClick:key];
+        [controller checkPostClick:key];
         check_rect(key, NSZeroRect);
         server.foreground_pid--;
         unlock();
@@ -466,14 +601,14 @@ int main(void)
         check_rect(key, NSZeroRect);
         key->enteringFullScreen = NO;
         key.isMiniaturized = YES;
-        [controller finewineCursorClick:key];
+        [controller checkPostClick:key];
         check_rect(key, NSZeroRect);
         key.isMiniaturized = NO;
         surface.metalView = NO;
         [controller finewineUpdateCursorClip:NULL];
         check_rect(key, NSZeroRect);
         surface.metalView = YES;
-        [controller finewineCursorClick:key];
+        [controller checkPostClick:key];
         check_rect(key, NSMakeRect(0, 0, 640, 480));
         [controller unhideCursor];
         check_rect(key, NSZeroRect);
@@ -481,13 +616,13 @@ int main(void)
         send_clip(SET_CURSOR_CLIP, CGRectMake(300, 600, 400, 400));
         check_rect(key, NSZeroRect);
         app.keyWindow = key;
-        [controller finewineCursorClick:key];
+        [controller checkPostClick:key];
         check_rect(key, NSMakeRect(0, 349, 150, 131));
         key.frame = NSMakeRect(210, 100, 640, 512);
         [controller finewineUpdateCursorClip:NULL];
         check_rect(key, NSMakeRect(0, 349, 140, 131));
         unlock();
-        [controller finewineCursorClick:key];
+        [controller checkPostClick:key];
         check_rect(key, NSZeroRect);
 
         screens = @[primary, other];
@@ -504,7 +639,7 @@ int main(void)
         [controller finewineUpdateCursorClip:NULL];
         check_rect(key, NSZeroRect);
         app.keyWindow = key;
-        [controller finewineCursorClick:key];
+        [controller checkPostClick:key];
         check_rect(key, NSMakeRect(2, 2, 1916, 1076));
         unlock();
         check_rect(key, NSZeroRect);
@@ -522,11 +657,11 @@ int main(void)
         check_rect(key, NSZeroRect);
         assert(associated);
         key->enteringFullScreen = NO;
-        [controller finewineCursorClick:key];
+        [controller checkPostClick:key];
         assert(!associated);
         unlock();
         send_clip(SET_CURSOR_CLIP | SET_CURSOR_FSCLIP, desktop);
-        [controller finewineCursorClick:key];
+        [controller checkPostClick:key];
         check_rect(key, NSZeroRect);
         assert(associated && coalescing);
         [controller unhideCursor];
@@ -567,7 +702,7 @@ int main(void)
         check_rect(key, NSMakeRect(1435, 679, 1, 1));
         leave_game(key);
         active.active = 0;
-        [controller finewineCursorClick:key];
+        [controller checkPostClick:key];
         assert(pending);
         unlock();
         active.active = key.windowNumber;
@@ -581,7 +716,7 @@ int main(void)
         server.foreground_input = &game;
         [controller finewineUpdateCursorClip:NULL];
         assert(associated);
-        [controller finewineCursorClick:key];
+        [controller checkPostClick:key];
         check_rect(key, NSZeroRect);
         assert(associated && !game.suspended_clip_window);
         [controller unhideCursor];
@@ -590,10 +725,10 @@ int main(void)
         assert(associated && ![controller mouseLookActive]);
         failWarp = NO;
         failDetach = YES;
-        [controller finewineCursorClick:key];
+        [controller checkPostClick:key];
         assert(associated && ![controller mouseLookActive]);
         failDetach = NO;
-        [controller finewineCursorClick:key];
+        [controller checkPostClick:key];
         assert(!associated && [controller mouseLookActive]);
         [controller unhideCursor];
         assert(associated && coalescing);
@@ -675,12 +810,12 @@ int main(void)
         assert(associated && currentCursor == arrow);
         [controller hideCursor];
         active.active = 0;
-        [controller finewineCursorClick:key];
+        [controller checkPostClick:key];
         assert(pending);
         unlock();
         active.active = key.windowNumber;
         advance();
-        [controller finewineCursorClick:key];
+        [controller checkPostClick:key];
         check_rect(key, NSZeroRect);
         assert(associated && !pending && coalescing);
         [controller unhideCursor];
@@ -690,7 +825,7 @@ int main(void)
         assert(detaches == before + 1 && !associated);
         [controller unhideCursor];
         assert(associated && coalescing);
-        puts("Windowed and fullscreen cursor, center lock, relative motion, click recovery and release checks passed");
+        puts("Launch focus, windowed and fullscreen cursor, center lock, relative motion, click recovery and release checks passed");
     }
     return 0;
 }
