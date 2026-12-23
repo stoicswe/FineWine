@@ -1873,6 +1873,7 @@ user's decision). See [37-kosmickrisp-and-vkd3d-proton.md](../docs/project-infor
 | `0052` | retain Metal archives by size, not file count, and back off after a busy checkpoint | FineWine |
 | `0053` | support unlimited Mesa shader caches | FineWine |
 | `0054` | avoid recording Metal pipelines served by an indexed archive | FineWine |
+| `0055` | timestamp queries share the device's counter heaps | FineWine |
 
 - `0001-kk-transform-feedback.patch`: VK_EXT_transform_feedback, which vkd3d-proton will not
   create a device without ("Lacking support for transform feedback") and Direct3D stream
@@ -2321,6 +2322,15 @@ Each patch says how it was checked; all four are FineWine's own.
 - `0054`: new archive chunks carry a pipeline index. A matching Metal pipeline can be reused
   without writing it again on every launch. Older chunks and missing or stale indexes still use
   the compiler lookup path. See the replay and stale-index cases in `tests/kosmickrisp/pipeline-archive.m`.
+
+- `0055-kk-timestamp-queries-share-the-device-s-counter-heaps.patch`: FineWine's own fix.
+  Metal allows a process 32 counter heaps, and every timestamp query pool had its own (two for
+  Unreal Engine 5's 8192-entry D3D12 heaps), so the 17th such heap failed (vkd3d-proton:
+  E_OUTOFMEMORY; Silver Palace: "Out of video memory trying to allocate a rendering resource"
+  some minutes into play). The device now has up to 8 heaps that command buffers take entries
+  from and give back when they are reset. Checked with
+  `tests/runtime/d3d12-timestamp-heaps.c` (40 heaps of 8192: 16 before, 40 after) and
+  `tests/runtime/d3d12-timestamps.c`.
 
 ## `vkd3d-proton/` — Direct3D 12 on KosmicKrisp
 
