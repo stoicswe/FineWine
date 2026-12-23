@@ -2071,6 +2071,7 @@ user's decision). See [37-kosmickrisp-and-vkd3d-proton.md](../docs/project-infor
 | `0084` | prime Metal's fallback archive search during device setup | FineWine |
 | `0085` | correlate slow Metal calls with Vulkan pipeline requests and Wine waits | FineWine |
 | `0086` | share large Metal libraries across concurrent and repeated requests | FineWine |
+| `0087` | keep colliding stages and overlap two cold graphics libraries | FineWine |
 
 - `0001-kk-transform-feedback.patch`: VK_EXT_transform_feedback, which vkd3d-proton will not
   create a device without ("Lacking support for transform feedback") and Direct3D stream
@@ -2755,6 +2756,19 @@ Each patch says how it was checked; all four are FineWine's own.
   The overlay counts requests at the caller, not unique Metal calls. Run
   `bash tests/kosmickrisp/large-library.sh <patched-mesa>` for call counts,
   concurrent requests, different source/options, eviction and size boundaries.
+- `0087`: split the 128 small library slots into 32 four-way sets. Check the
+  complete source and replace only a completed, least recently used entry
+  when the set is full. A graphics request may overlap its vertex and fragment
+  builds on the same compiler only when it owns both reservations. A second
+  request never waits for another stage while holding an unstarted build.
+  One extra worker at most per process; no dispatch for a hit, for `vk_meta`,
+  for sources outside the small cache or with workaround 11 active. Set
+  `FW_KK_PARALLEL_LIBRARIES=0` for serial creation with the four-way cache,
+  or `FW_KK_HOT_CACHE=0` to disable both. Only the exact new `kk_shader.c`
+  revision shares its predecessor's disk fingerprint; changes to translation
+  or serialization still invalidate it. Run `python3 -I tests/kosmickrisp/library-pair.py
+  <patched-mesa>` for deliberately colliding keys, failures and opposing
+  concurrent requests. Use `disk-cache.sh` in both directions for `0086`/`0087`.
 
 ## `vkd3d-proton/` — Direct3D 12 on KosmicKrisp
 
