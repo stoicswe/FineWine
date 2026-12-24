@@ -2,7 +2,7 @@
  *
  * Metal allows a process 32 counter heaps of at most 4096 entries. Unreal Engine 5 makes
  * timestamp query heaps of 8192 as it goes; with a counter heap per 4096 queries of every
- * pool, the 17th failed with E_OUTOFMEMORY (patches/kosmickrisp/0055).
+ * pool, the 17th failed with E_OUTOFMEMORY (patches/kosmickrisp/0071).
  *
  * Usage: d3d12-timestamp-heaps [entries per heap] [heaps]. Makes that many heaps (8192 and 40
  * by default) and says how many were made. Exit status 0 when all were.

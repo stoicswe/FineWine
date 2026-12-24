@@ -1,28 +1,24 @@
-kk: timestamp queries share the device's counter heaps
+kk: share timestamp counter heaps across logical query pools
 
-FineWine's own fix. Every VK_QUERY_TYPE_TIMESTAMP pool had its own Metal 4 counter heaps, one
-per 4096 queries, made when the pool was created. Metal allows a process 32 counter heaps, so
-the 17th D3D12 timestamp query heap of 8192 failed: vkd3d-proton returned E_OUTOFMEMORY and
-Silver Palace (Unreal Engine 5) stopped with "Out of video memory trying to allocate a rendering
-resource" on a render worker thread, a few minutes into play.
+Adapted from Mr-Quin and Shiori, stoicswe/FineWine PR #218,
+d5cb0f20a5c2a97f6fa3132f37d401dc2582ff8f. The previous split for
+8192 timestamps still cost two of Metal's 32 heaps on pool creation.
+Allocate only for recorded samples, reuse per render stage, and retain
+until reset or destruction. Bound device storage to 8 x 4096 entries.
 
-What changes: a pool has no counter heaps. The device has up to 8 heaps of 4096 entries, made
-when first needed. vkCmdWriteTimestamp2 takes a free entry for the command buffer; the resolve
-into the pool's buffer is as before. A command buffer gives its entries back when it is reset or
-freed, and an entry is invalidated when it is handed out. When none is free, the query is
-written as 0 and that is logged once.
-
-How it was checked: tests/runtime/d3d12-timestamp-heaps.c (x64, vkd3d-proton) makes 40 heaps of
-8192: before, 16 were made and the 17th failed with 0x8007000e; with the patch all 40.
-tests/runtime/d3d12-timestamps.c still passes. 40000 command lists of two timestamps each, reset
-in between, all resolved non-zero and in order.
+Initialize the lock on successful creation. Handle tracking allocation
+failure, and on capture or exhaustion defer writes during render and
+clear both halves of every view's unavailable sentinel. Real pool BO
+allocation failures still propagate. Run d3d12-timestamps with and
+without --many (40 simultaneous heaps, cross-heap readback).
 
 Generated-by: LLM
----
+
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+index 5eddfe7..3401ae5 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
 +++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
-@@ -61,6 +61,13 @@
+@@ -61,6 +61,13 @@ kk_cmd_release_resources(struct kk_device *dev, struct kk_cmd_buffer *cmd)
     util_dynarray_clear(&cmd->post_render_writes);
     util_dynarray_clear(&cmd->ts_resolves);
     util_dynarray_clear(&cmd->ts_stage_map);
@@ -36,7 +32,7 @@ diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_
     kk_fw_hang_cmd_discard(cmd);
     /* FineWine: indirect command buffers go back to the device; the GPU is
      * done with them, as with everything else here. */
-@@ -160,6 +167,7 @@
+@@ -160,6 +167,7 @@ kk_destroy_cmd_buffer(struct vk_command_buffer *vk_cmd_buffer)
     util_dynarray_fini(&cmd->post_render_writes);
     util_dynarray_fini(&cmd->ts_resolves);
     util_dynarray_fini(&cmd->ts_stage_map);
@@ -44,7 +40,7 @@ diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_
     util_dynarray_fini(&cmd->metal_objects);
  
     vk_free(&pool->vk.alloc, cmd);
-@@ -192,6 +200,7 @@
+@@ -192,6 +200,7 @@ kk_create_cmd_buffer(struct vk_command_pool *vk_pool,
  
     cmd->ts_resolves = UTIL_DYNARRAY_INIT;
     cmd->ts_stage_map = UTIL_DYNARRAY_INIT;
@@ -53,9 +49,10 @@ diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_
  
     {
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.h b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+index 32bf019..63bb3e9 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_buffer.h
 +++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
-@@ -272,6 +272,9 @@
+@@ -272,6 +272,9 @@ struct kk_cmd_buffer {
     /* Timestamps already sampled by the current render encoder. (struct
      * kk_ts_stage_entry). */
     struct util_dynarray ts_stage_map;
@@ -66,17 +63,18 @@ diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.h b/src/kosmickrisp/vulkan/kk_
     struct util_dynarray post_render_writes;
  
 diff --git a/src/kosmickrisp/vulkan/kk_device.c b/src/kosmickrisp/vulkan/kk_device.c
+index f1ae4ea..3a90dae 100644
 --- a/src/kosmickrisp/vulkan/kk_device.c
 +++ b/src/kosmickrisp/vulkan/kk_device.c
-@@ -392,6 +392,7 @@
-    simple_mtx_init(&dev->residency_set.mutex, mtx_plain);
-    simple_mtx_init(&dev->metalfx_init_lock, mtx_plain);
-    simple_mtx_init(&dev->heap_lock, mtx_plain);
+@@ -474,6 +474,7 @@ kk_CreateDevice(VkPhysicalDevice physicalDevice,
+       simple_mtx_init(&dev->dynamic_ds.lock, mtx_plain);
+       dev->dynamic_ds.enabled = true;
+    }
 +   simple_mtx_init(&dev->ts.lock, mtx_plain);
-    dev->residency_set.handle = mtl_new_residency_set(dev->mtl_handle);
-    if (dev->residency_set.handle == NULL)
-       goto fail_compiler;
-@@ -581,6 +582,9 @@
+    kk_fw_hang_device_init(dev);
+    *pDevice = kk_device_to_handle(dev);
+ 
+@@ -621,6 +622,9 @@ kk_DestroyDevice(VkDevice _device, const VkAllocationCallbacks *pAllocator)
     kk_device_finish_metalfx(dev);
     simple_mtx_destroy(&dev->metalfx_init_lock);
     simple_mtx_destroy(&dev->heap_lock);
@@ -87,6 +85,7 @@ diff --git a/src/kosmickrisp/vulkan/kk_device.c b/src/kosmickrisp/vulkan/kk_devi
     /* FineWine: after the queue's own command buffers gave theirs back */
     kk_dgc_icb_device_finish(dev);
 diff --git a/src/kosmickrisp/vulkan/kk_device.h b/src/kosmickrisp/vulkan/kk_device.h
+index 34902c9..e1e73fd 100644
 --- a/src/kosmickrisp/vulkan/kk_device.h
 +++ b/src/kosmickrisp/vulkan/kk_device.h
 @@ -19,6 +19,7 @@
@@ -97,8 +96,8 @@ diff --git a/src/kosmickrisp/vulkan/kk_device.h b/src/kosmickrisp/vulkan/kk_devi
  #include "util/u_dynarray.h"
  
  #include "vk_device.h"
-@@ -128,6 +129,9 @@
-    uint32_t next_layout_id;
+@@ -150,6 +151,9 @@ struct kk_ds_slot {
+    mtl_depth_stencil_state *state;
  };
  
 +#define KK_TS_HEAPS_MAX    8u
@@ -107,15 +106,12 @@ diff --git a/src/kosmickrisp/vulkan/kk_device.h b/src/kosmickrisp/vulkan/kk_devi
  struct kk_device {
     struct vk_device vk;
  
-@@ -166,6 +170,18 @@
-    uint32_t heap_failed_B; /* a size kk_alloc_bo refused, or 0 */
+@@ -201,6 +205,16 @@ struct kk_device {
     struct kk_bo *retired_heaps[16];
     uint32_t retired_heap_count;
-+
-+   /* Counter heaps every timestamp query is sampled into. Metal allows a
-+    * process 32 of them, of at most 4096 entries, so query pools cannot each
-+    * have their own. A command buffer holds the entries it writes until it is
-+    * reset. */
+ 
++   /* Metal has a process-wide counter heap limit. Only recorded samples,
++    * not the number or capacity of logical pools, require entries. */
 +   struct {
 +      simple_mtx_t lock;
 +      mtl_counter_heap *heaps[KK_TS_HEAPS_MAX];
@@ -123,13 +119,15 @@ diff --git a/src/kosmickrisp/vulkan/kk_device.h b/src/kosmickrisp/vulkan/kk_devi
 +      bool heap_failed;
 +      BITSET_DECLARE(free, KK_TS_HEAPS_MAX * KK_TS_HEAP_ENTRIES);
 +   } ts;
- 
++
     /* FineWine hang diagnostics (kk_fw_hang.c) */
     simple_mtx_t fw_hang_lock;
+    struct kk_fw_ts_pool *fw_ts;      /* timestamp counter heaps, in blocks */
 diff --git a/src/kosmickrisp/vulkan/kk_query_pool.c b/src/kosmickrisp/vulkan/kk_query_pool.c
+index bb92ff0..2b50de9 100644
 --- a/src/kosmickrisp/vulkan/kk_query_pool.c
 +++ b/src/kosmickrisp/vulkan/kk_query_pool.c
-@@ -205,37 +205,9 @@
+@@ -205,37 +205,9 @@ kk_CreateQueryPool(VkDevice device, const VkQueryPoolCreateInfo *pCreateInfo,
           /* We increment as we go so we can clean up properly if we run out */
           remap_index[pool->oq.queries++] = index;
        }
@@ -170,7 +168,7 @@ diff --git a/src/kosmickrisp/vulkan/kk_query_pool.c b/src/kosmickrisp/vulkan/kk_
     }
  
     if (pCreateInfo->flags & VK_QUERY_POOL_CREATE_RESET_BIT_KHR)
-@@ -261,10 +233,6 @@
+@@ -261,10 +233,6 @@ kk_DestroyQueryPool(VkDevice device, VkQueryPool queryPool,
        for (unsigned i = 0; i < pool->oq.queries; ++i) {
           kk_query_table_remove(dev, &dev->occlusion_queries, remap_index[i]);
        }
@@ -181,12 +179,10 @@ diff --git a/src/kosmickrisp/vulkan/kk_query_pool.c b/src/kosmickrisp/vulkan/kk_
     }
  
     kk_destroy_bo(dev, pool->bo);
-@@ -440,6 +408,47 @@
-    /* There are currently no restrictions on non-renderpass stages being passed
-     * to vkCmdWriteTimestamp*() in a renderpass, map them to the last stage */
+@@ -442,6 +410,56 @@ kk_pipeline_stages_to_mtl_render_stage(VkPipelineStageFlags2 vk_flags)
     return MTL_RENDER_STAGE_TILE;
-+}
-+
+ }
+ 
 +/* Takes an entry of the device's timestamp heaps for the command buffer, which
 + * keeps it until it is reset. */
 +static bool
@@ -214,25 +210,44 @@ diff --git a/src/kosmickrisp/vulkan/kk_query_pool.c b/src/kosmickrisp/vulkan/kk_
 +   simple_mtx_unlock(&dev->ts.lock);
 +
 +   if (entry < 0) {
-+      mesa_logw_once("Timestamp queries read 0 while every counter heap entry "
-+                     "is held by a command buffer");
++      mesa_logw_once("No Metal counter entry available; timestamp reads 0");
 +      return false;
 +   }
 +
++   static_assert(KK_TS_HEAPS_MAX * KK_TS_HEAP_ENTRIES <= UINT16_MAX + 1u,
++                 "timestamp entry must fit in uint16_t");
++   uint16_t *held = util_dynarray_grow(&cmd->ts_entries, uint16_t, 1);
++   if (unlikely(!held)) {
++      simple_mtx_lock(&dev->ts.lock);
++      BITSET_SET(dev->ts.free, entry);
++      simple_mtx_unlock(&dev->ts.lock);
++      vk_command_buffer_set_error(&cmd->vk, VK_ERROR_OUT_OF_HOST_MEMORY);
++      return false;
++   }
++   *held = entry;
 +   *heap = dev->ts.heaps[entry / KK_TS_HEAP_ENTRIES];
 +   *index = entry % KK_TS_HEAP_ENTRIES;
 +   /* A write that does not land must not resolve to what the entry's last
 +    * holder sampled. */
 +   mtl_counter_heap_invalidate(*heap, *index, 1);
-+   util_dynarray_append(&cmd->ts_entries, (uint16_t)entry);
 +   return true;
- }
- 
++}
++
  VKAPI_ATTR void VKAPI_CALL
-@@ -461,37 +470,44 @@
-       return;
-    }
+ kk_CmdWriteTimestamp2(VkCommandBuffer commandBuffer,
+                       VkPipelineStageFlags2 stage, VkQueryPool queryPool,
+@@ -453,45 +471,49 @@ kk_CmdWriteTimestamp2(VkCommandBuffer commandBuffer,
+    struct kk_physical_device *pdev = kk_device_physical(dev);
+    assert(kk_pool_is_ts(pool));
  
+-   if (pdev->settings.gpu_capture_enabled) {
+-      /* There is no counter heap because we are capturing. */
+-      libkk_write_u32(cmd, kk_grid_1d(1), true,
+-                      kk_query_report_addr(dev, pool, query), 0u);
+-
+-      return;
+-   }
+-
 -   assert(pool->ts.heaps);
     uint32_t count = kk_mv_query_count(cmd);
     enum mtl_render_stages mtl_stage =
@@ -265,10 +280,15 @@ diff --git a/src/kosmickrisp/vulkan/kk_query_pool.c b/src/kosmickrisp/vulkan/kk_
 +   }
  
 +   bool reused = heap != NULL;
-+   if (!reused && !kk_cmd_ts_entry(cmd, &heap, &heap_index)) {
-+      libkk_write_u32(cmd, kk_grid_1d(1), true,
-+                      kk_query_report_addr(dev, pool, query), 0u);
-+
++   if (pdev->settings.gpu_capture_enabled ||
++       (!reused && !kk_cmd_ts_entry(cmd, &heap, &heap_index))) {
++      /* The unavailable sentinel is UINT64_MAX. Clear both words of
++       * every view; kk_cmd_write defers these until render has ended. */
++      for (uint32_t i = 0; i < count; ++i) {
++         uint64_t addr = kk_query_report_addr(dev, pool, query + i);
++         kk_cmd_write(cmd, (struct libkk_imm_write){addr, 0});
++         kk_cmd_write(cmd, (struct libkk_imm_write){addr + 4, 0});
++      }
 +      return;
 +   }
 +
@@ -286,7 +306,7 @@ diff --git a/src/kosmickrisp/vulkan/kk_query_pool.c b/src/kosmickrisp/vulkan/kk_
        }
     } else {
        /* compute encoder active or nothing active. If the latter, the write will
-@@ -503,7 +519,7 @@
+@@ -503,7 +525,7 @@ kk_CmdWriteTimestamp2(VkCommandBuffer commandBuffer,
                        kk_query_report_addr(dev, pool, query),
                        (uint32_t)LIBKK_QUERY_UNAVAILABLE);
  
@@ -296,6 +316,7 @@ diff --git a/src/kosmickrisp/vulkan/kk_query_pool.c b/src/kosmickrisp/vulkan/kk_
  
     /* Resolve the Metal timestamp value to all multiview query indices so that
 diff --git a/src/kosmickrisp/vulkan/kk_query_pool.h b/src/kosmickrisp/vulkan/kk_query_pool.h
+index dd4fdec..6dc0807 100644
 --- a/src/kosmickrisp/vulkan/kk_query_pool.h
 +++ b/src/kosmickrisp/vulkan/kk_query_pool.h
 @@ -12,20 +12,6 @@
@@ -319,7 +340,7 @@ diff --git a/src/kosmickrisp/vulkan/kk_query_pool.h b/src/kosmickrisp/vulkan/kk_
  struct kk_oq_state {
     unsigned queries;
  };
-@@ -39,10 +25,7 @@
+@@ -39,10 +25,7 @@ struct kk_query_pool {
     uint32_t query_start;
     uint32_t query_stride;
  
@@ -331,7 +352,7 @@ diff --git a/src/kosmickrisp/vulkan/kk_query_pool.h b/src/kosmickrisp/vulkan/kk_
  };
  
  VK_DEFINE_NONDISP_HANDLE_CASTS(kk_query_pool, vk.base, VkQueryPool,
-@@ -50,12 +33,4 @@
+@@ -50,12 +33,4 @@ VK_DEFINE_NONDISP_HANDLE_CASTS(kk_query_pool, vk.base, VkQueryPool,
  
  uint16_t *kk_pool_index_ptr(const struct kk_query_pool *pool);
  
