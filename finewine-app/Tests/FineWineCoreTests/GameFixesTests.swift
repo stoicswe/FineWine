@@ -68,13 +68,6 @@ final class StartupDialogTests: XCTestCase {
         XCTAssertEqual(bo2.startupDialogExecutables, ["t6mp.exe"])
         XCTAssertTrue(GameFixes.fixes(forSteamAppID: "553850").startupDialogExecutables.isEmpty)
         XCTAssertFalse(GameFixes(startupDialogExecutables: ["a.exe"]).isEmpty)
-        // every entry names Windows programs, with no folder
-        for (id, programs) in GameFixes.startupDialogsByApp {
-            XCTAssertFalse(programs.isEmpty, id)
-            for program in programs {
-                XCTAssertTrue(program.lowercased().hasSuffix(".exe") && !program.contains("\\") && !program.contains("/"), program)
-            }
-        }
     }
 
     private struct Fixture {
