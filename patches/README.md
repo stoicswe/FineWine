@@ -549,7 +549,9 @@ Doc numbers below refer to [`docs/project-information/`](../docs/project-informa
 | `0187` | winemac: hand off fullscreen focus before the first click after launch | FineWine |
 | `0188` | ntdll: correlate long direct MSync waits with handled memory faults | FineWine |
 | `0189` | ntdll: separate repeated mixed read faults from ineligible loads and alias fills | FineWine |
-| `0190` | winemac: a display attached after Wine started gets its original mode recorded, so Retina mode reports it in pixels (it was reported in points, and windows on it were half size) | FineWine |
+| `0193` | win32u: expose Mac system fonts to programs that read the Windows Fonts folder directly | FineWine |
+| `0195` | winemac: a display attached after Wine started gets its original mode recorded, so Retina mode reports it in pixels (it was reported in points, and windows on it were half size) | FineWine |
+| `0196` | ntdll: reclaim private copies of zero pages on `MEM_RESET` on Apple silicon | FineWine |
 
 Not in the folder: `0089` (never used), `0104` and `0125` (upstream in Wine 12), `0105` (folded into `0015`).
 
@@ -1495,7 +1497,38 @@ input-method ones:
   aliases (including writes), not all cache lookups or disk page-ins. No guest address
   or bytes are logged. `stall-trace.c` also performs 128 split reads and warms a
   regular mixed load. The six counters should sum to `mixed_load`.
-- `0190-winemac-a-display-attached-after-wine-started-keeps-its-retina-size.patch`: Retina mode
+- `0190-winemac-host-dxmt-child-windows-across-processes.patch`: when DXMT renders into
+  a local child of another process's top-level window, host its Metal layer there through
+  Wine's existing remote layer messages. Track the child in win32u so the layer follows
+  its position, size, visibility and lifetime. Build `win32u.so` and `winemac.so` together.
+  `tests/runtime/d3d11-host.c`, `d3d11-window.c --child` and `d3d11-host.m` check the
+  visible regions of a transparent window, not just the swap chain's back buffer.
+- `0191-kernelbase-use-hwnd-presentation-for-embedded-webview2.patch`: extend `0015`
+  to the loaded WebView2 engine in embedded browser mode. Keep the GPU in the browser
+  process and disable `ForceSWDCompWhenDCompFallbackRequired` without replacing the
+  browser's other disabled features. `FINEWINE_CHROMIUM_FLAGS` still overrides the
+  defaults; `none` opts out. `0120` remains a separate startup fix. Tests:
+  `tests/runtime/webview-flags.c`, `command-line-additions.c` and `chromium.c`.
+- `0192-winemac-preserve-source-alpha-in-metal-windows.patch`: pass `AC_SRC_ALPHA`
+  through win32u. A Metal layer in a per-pixel host or a DWM blur-behind window
+  needs both a clear backing colour and non-opaque presentation. Keep the host's
+  own layered image, including borders and shadows. Follow changes on attached
+  remote layers without polling. Constant opacity alone does not opt in. Build
+  `win32u.so` and `winemac.so` together. `tests/winemac/run-metal-alpha.sh`
+  checks the composited pixels; the D3D11 tests also switch modes on live layers
+  in one and two processes. See [note 64](../docs/project-information/64-embedded-browser-presentation.md).
+- `0193-win32u-expose-mac-system-fonts-to-file-based-loaders.patch`: some programs read
+  font names straight from files under `C:\windows\Fonts`. Link the public system files
+  during Wine's CoreText scan, leaving existing files alone. Skip those links in the
+  earlier GDI directory scan so the external fonts stay registered for DirectWrite.
+  `tests/runtime/cjk.c` enumerates the folder and reads the font headers through Win32.
+  See [note 26](../docs/project-information/26-chinese-japanese-and-korean-text.md).
+- `0194-winemac-defer-pending-opengl-updates-to-the-render-thread.patch`: a minimized
+  window could keep downloading but stop responding to the Dock. In `viewWillDraw`,
+  mark pending GL contexts for the render thread instead of attaching a drawable
+  during an AppKit redraw. `tests/winemac/run-pending-gl.sh` checks both bound and
+  latent contexts. See [note 64](../docs/project-information/64-embedded-browser-presentation.md).
+- `0195-winemac-a-display-attached-after-wine-started-keeps-its-retina-size.patch`: Retina mode
   reports a display in pixels only while its mode matches the original mode recorded for it,
   and the modes were recorded once per Wine session for the displays attached then. A monitor
   plugged in later was reported in points, so a launcher dragged onto it was tiny and a
@@ -1503,6 +1536,14 @@ input-method ones:
   no entry now gets one from its current mode when it is first looked up, published under its
   name only once complete. `tests/runtime/late-display.m` attaches a HiDPI virtual display and
   `tests/runtime/late-display.c` prints what programs see.
+- `0196-ntdll-reclaim-zero-backed-pages-on-mem-reset.patch`: on Apple silicon, the reusable
+  advice in `0168` succeeds but leaves dirty copies of `0036`'s zero file in the footprint.
+  For private zero-backed allocations, remap only whole host pages of plain committed read/write
+  memory. Skip mixed and partial pages, write tracking and JIT buffers. With zero pages disabled,
+  the anonymous path is unchanged. Many separate small resets can split mappings; the
+  memory log's `reset-remapped` counts MiB replaced, not unique pages or physical savings.
+  `tests/runtime/mem-reset.c` measures the Wine process before and after each reset and
+  checks page protections, write tracking and shared mappings.
 
 Dropped in the move to Wine 12.0-rc1 because upstream has them (doc 54): `0104` (msi: x64 custom
 actions in an x64/ARM64EC custom action server on ARM64; upstream a1e2ee08) and `0125` (win32u:
@@ -2090,6 +2131,7 @@ user's decision). See [37-kosmickrisp-and-vkd3d-proton.md](../docs/project-infor
 | `0085` | correlate slow Metal calls with Vulkan pipeline requests and Wine waits | FineWine |
 | `0086` | share large Metal libraries across concurrent and repeated requests | FineWine |
 | `0087` | keep colliding stages and overlap two cold graphics libraries | FineWine |
+| `0088` | bound live UMA budget headroom and release the host port after each query | FineWine |
 
 - `0001-kk-transform-feedback.patch`: VK_EXT_transform_feedback, which vkd3d-proton will not
   create a device without ("Lacking support for transform feedback") and Direct3D stream
@@ -2517,8 +2559,8 @@ Each patch says how it was checked; all four are FineWine's own.
   per shader. Write-up: [`docs/project-information/50-re-engine.md`](../docs/project-information/50-re-engine.md).
 
 - `0049`: the Vulkan heap is at most half of physical RAM (8 GiB on a 16 GiB Mac) and no
-  larger than Metal's recommended working set. Its live budget accounts for usage and free
-  and inactive memory. This is an advertised budget, not a cap on total process memory.
+  larger than Metal's recommended working set. See `0088` for the live budget. This is
+  an advertised budget, not a cap on total process memory.
 - `0050`: in addition to 0036's idle writes, pending builds trigger a checkpoint after 64
   build calls or the flush interval. New builds wait while admitted builds drain and Metal
   writes the chunk. See 0059 for the drain timeouts. The trigger counts calls, not bytes.
@@ -2789,6 +2831,14 @@ Each patch says how it was checked; all four are FineWine's own.
   or serialization still invalidate it. Run `python3 -I tests/kosmickrisp/library-pair.py
   <patched-mesa>` for deliberately colliding keys, failures and opposing
   concurrent requests. Use `disk-cache.sh` in both directions for `0086`/`0087`.
+- `0088`: `VK_EXT_memory_budget` no longer treats every inactive page as free. Bound
+  the inactive contribution by non-speculative file pages and the extra headroom by
+  Metal's recommended working set minus the task footprint. The latter can already
+  include GPU allocations. Keep `0049`'s 90% margin, heap size and resource limits.
+  Release the Mach host port after each query. This is advice for Vulkan clients;
+  DXMT's DXGI budget is separate. `tests/kosmickrisp/memory-budget.c` checks allocation, free and port
+  references. Run `sh tests/kosmickrisp/memory-headroom.sh <patched-mesa>` to check
+  the arithmetic without putting the machine under pressure.
 
 ## `vkd3d-proton/` — Direct3D 12 on KosmicKrisp
 
