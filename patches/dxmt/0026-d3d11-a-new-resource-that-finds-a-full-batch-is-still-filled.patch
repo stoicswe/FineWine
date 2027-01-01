@@ -1,0 +1,182 @@
+d3d11: a new resource that finds a full upload batch is still filled
+
+DXMT fills new textures and buffers (with the program's data, or with
+zeros) in batches. Each step of that work checks for room and, when there
+is none, is written to send the batch and `continue` so as to try again.
+The steps sit in `do { } while (0)`, where `continue` leaves the block
+instead. The batch was sent, and the resource that did not fit was never
+filled. A zero fill that needed a larger buffer than the last one was lost
+the same way.
+
+Measured with tests/runtime/d3d11-texture-init.c on an M1 Pro, the same
+for ARM64, x64 and 32-bit programs, three runs each:
+  - 2 of 20000 textures created with data did not hold it,
+  - 4 of 20000 depth-stencil textures did not either,
+  - textures of 256 and 4096 pixels created after a smaller one, without
+    data, held 0xffff00ff (magenta) instead of zeros.
+With the patch: none.
+
+The blocks now really start over, at most three times: a full batch, then
+a zero buffer that has to grow, then the pass that succeeds. If Metal
+gives no buffer at all, DXMT logs an error and goes on, as before. A
+command is also made a no-op until the caller fills it in: a depth-stencil
+upload takes two, and a batch could be sent with the first one still
+holding whatever was in memory.
+
+No switch: it is the behaviour the code was written to have. Direct3D 12
+does not go through DXMT and is not touched. Not tested with a game.
+
+diff --git a/src/dxmt/dxmt_resource_initializer.cpp b/src/dxmt/dxmt_resource_initializer.cpp
+index b961a6a..0696b9a 100644
+--- a/src/dxmt/dxmt_resource_initializer.cpp
++++ b/src/dxmt/dxmt_resource_initializer.cpp
+@@ -25,6 +25,16 @@
+ 
+ namespace dxmt {
+ 
++// A macro below that finds no room flushes and `continue`s, to redo the whole block in the new
++// batch. Twice is the worst case: a full batch, then a zero buffer that has to grow. The third
++// pass is the one that succeeds; running out of passes means Metal gave no buffer at all.
++#define FOR_EACH_ATTEMPT                                                                                               \
++  for (unsigned attempt = 0;; attempt++)                                                                               \
++    if (attempt == 3) {                                                                                                \
++      ERR("ResourceInitializer: out of memory, a new resource keeps undefined contents");                              \
++      break;                                                                                                           \
++    } else
++
+ #define ALLOC_BLIT(type, cmd)                                                                                          \
+   type *cmd = nullptr;                                                                                                 \
+   if (!allocateBlit(&cmd)) {                                                                                           \
+@@ -81,7 +91,7 @@ uint64_t
+ ResourceInitializer::initWithZero(BufferAllocation *buffer, uint64_t offset, uint64_t length) {
+   std::lock_guard<dxmt::mutex> lock(mutex_);
+ 
+-  do {
++  FOR_EACH_ATTEMPT {
+     RETAIN(buffer);
+     ALLOC_BLIT(wmtcmd_blit_fillbuffer, fill);
+     fill->type = WMTBlitCommandFillBuffer;
+@@ -89,8 +99,8 @@ ResourceInitializer::initWithZero(BufferAllocation *buffer, uint64_t offset, uin
+     fill->offset = offset;
+     fill->length = length;
+     fill->value = 0;
+-
+-  } while (0);
++    break;
++  }
+ 
+   return current_seq_id_;
+ }
+@@ -103,7 +113,7 @@ ResourceInitializer::initDepthStencilWithZero(
+   auto height_sub = std::max(1u, texture->height() >> level);
+ 
+   std::lock_guard<dxmt::mutex> lock(mutex_);
+-  do {
++  FOR_EACH_ATTEMPT {
+     RETAIN(allocation);
+     ALLOC_CLEAR(info);
+ 
+@@ -126,8 +136,8 @@ ResourceInitializer::initDepthStencilWithZero(
+       info->stencil.slice = slice;
+       info->stencil.level = level;
+     }
+-
+-  } while (0);
++    break;
++  }
+ 
+   return current_seq_id_;
+ }
+@@ -140,7 +150,7 @@ ResourceInitializer::initRenderTargetWithZero(
+   auto height_sub = std::max(1u, texture->height() >> level);
+ 
+   std::lock_guard<dxmt::mutex> lock(mutex_);
+-  do {
++  FOR_EACH_ATTEMPT {
+     RETAIN(allocation);
+     ALLOC_CLEAR(info);
+ 
+@@ -153,8 +163,8 @@ ResourceInitializer::initRenderTargetWithZero(
+     info->colors[0].store_action = WMTStoreActionStore;
+     info->colors[0].slice = slice;
+     info->colors[0].level = level;
+-
+-  } while (0);
++    break;
++  }
+ 
+   return current_seq_id_;
+ }
+@@ -205,7 +215,7 @@ ResourceInitializer::initWithZero(
+ 
+   std::lock_guard<dxmt::mutex> lock(mutex_);
+ 
+-  do {
++  FOR_EACH_ATTEMPT {
+     ALLOC_ZERO(zero, total_bytes_needed);
+     RETAIN(allocation);
+     ALLOC_BLIT(wmtcmd_blit_copy_from_buffer_to_texture, copy);
+@@ -220,8 +230,8 @@ ResourceInitializer::initWithZero(
+     copy->slice = slice;
+     copy->level = level;
+     copy->origin = {0, 0, 0};
+-
+-  } while (0);
++    break;
++  }
+ 
+   return current_seq_id_;
+ }
+@@ -274,7 +284,7 @@ ResourceInitializer::initWithData(
+   size_t total_bytes_needed = bytes_per_image_needed * depth_sub;
+ 
+   std::lock_guard<dxmt::mutex> lock(mutex_);
+-  do {
++  FOR_EACH_ATTEMPT {
+     RETAIN(allocation);
+     ALLOC_BLIT(wmtcmd_blit_copy_from_buffer_to_texture, copy);
+     ALLOC_GPU(temp, total_bytes_needed);
+@@ -305,8 +315,8 @@ ResourceInitializer::initWithData(
+     copy->slice = slice;
+     copy->level = level;
+     copy->origin = {0, 0, 0};
+-
+-  } while (0);
++    break;
++  }
+ 
+   return current_seq_id_;
+ }
+@@ -326,7 +336,7 @@ ResourceInitializer::initDepthStencilWithData(
+   size_t stencil_bytes_per_image = stencil_bytes_per_row * height_sub;
+ 
+   std::lock_guard<dxmt::mutex> lock(mutex_);
+-  do {
++  FOR_EACH_ATTEMPT {
+     RETAIN(allocation);
+     ALLOC_BLIT(wmtcmd_blit_copy_from_buffer_to_texture_withblitoption, depth_copy);
+     ALLOC_BLIT(wmtcmd_blit_copy_from_buffer_to_texture_withblitoption, stencil_copy);
+@@ -375,8 +385,8 @@ ResourceInitializer::initDepthStencilWithData(
+     stencil_copy->level = level;
+     stencil_copy->origin = {0, 0, 0};
+     stencil_copy->options = WMTBlitOptionStencilFromDepthStencil;
+-
+-  } while (0);
++    break;
++  }
+ 
+   return current_seq_id_;
+ }
+diff --git a/src/dxmt/dxmt_resource_initializer.hpp b/src/dxmt/dxmt_resource_initializer.hpp
+index 187df0b..a9717cd 100644
+--- a/src/dxmt/dxmt_resource_initializer.hpp
++++ b/src/dxmt/dxmt_resource_initializer.hpp
+@@ -114,6 +114,8 @@ private:
+       blit_cmd_tail->next.set(ptr);
+       blit_cmd_tail = ptr;
+       ptr->next.set(nullptr);
++      // The caller fills the command in later, and a flush can come first.
++      ptr->type = WMTBlitCommandNop;
+       *p = (T *)ptr;
+       return true;
+     }

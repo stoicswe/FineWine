@@ -32,7 +32,8 @@
 #   5d. checks the pieces of macOS Game Mode: the game loader, and that rendering programs are
 #      recognised (whether macOS turns Game Mode on needs a full-screen game, and is not checked)
 #   5b. renders with Direct3D 11 through DXMT, from ARM64 and from x64 (tests/runtime/d3d11-clear.c),
-#      if DXMT is installed
+#      if DXMT is installed, and fills more new textures than one upload batch holds
+#      (tests/runtime/d3d11-texture-init.c)
 #   6. repairs TEB accesses made through x18 (tests/runtime/arm64-x18.c)
 #      and lets a fault on a thread Wine did not create crash the process instead of hanging it
 #      (tests/runtime/native-thread-fault.c)
@@ -1719,6 +1720,19 @@ else
       fail "could not build tests/runtime/d3d11-clear.c for x64"; tail -n 3 "$WORK/d3d-build.log"
     fi
   fi
+  # DXMT fills new textures in batches; the one that does not fit must not be dropped (dxmt 0026).
+  for pair in "ARM64:aarch64" "x64:x86_64"; do
+    cc="$REPO/build/llvm-mingw/bin/${pair#*:}-w64-mingw32-clang"
+    [ -x "$cc" ] || continue
+    [ "${pair%:*}" = x64 ] && [ ! -f "$RT/lib/wine/aarch64-windows/xtajit64.dll.winestub" ] && continue
+    if "$cc" -O1 -o "$WORK/texture-init-${pair#*:}.exe" "$REPO/tests/runtime/d3d11-texture-init.c" -ld3d11 -ldxguid >"$WORK/texture-init-build.log" 2>&1; then
+      out="$("$RT/bin/wine" "$WORK/texture-init-${pair#*:}.exe" </dev/null 2>/dev/null | tr -d '\r')"
+      case "$out" in *"d3d11-texture-init: ok"*) pass "Direct3D 11 new textures all hold their data or zeros, ${pair%:*} program" ;;
+        *) fail "Direct3D 11 new textures (${pair%:*}):"; echo "$out" | tail -n 5 ;; esac
+    else
+      fail "could not build tests/runtime/d3d11-texture-init.c for ${pair%:*}"; tail -n 3 "$WORK/texture-init-build.log"
+    fi
+  done
   # Direct3D 9 is older than anything DXMT covers and goes through WineD3D, also with DXMT selected.
   if [ "$have_x64" = 1 ]; then
     if "$MINGW" -O1 -o "$WORK/d3d9-x64.exe" "$REPO/tests/runtime/d3d9-clear.c" -ld3d9 >"$WORK/d3d9-build.log" 2>&1; then

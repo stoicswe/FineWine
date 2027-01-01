@@ -51,7 +51,7 @@ directory. Details and authorship: [Licence and provenance](#licence-and-provena
 | `ARM` | 17 (`stage1-macos` 7, `stage2-dwproton/ace-core` 6, `misc` 4) + `winemac-shim/fwalpha.m` | Wine 11.21 | `scripts/build-wine-arm.sh apply` | Patcher, ARM; also the base of FineWine's runtime |
 | `runtime` | 182 | Wine 12.0-rc1, after `ARM` | `scripts/build-finewine-runtime.sh apply` | FineWine |
 | `fex` | 23 | FEX-2612 | `scripts/build-fex.sh` | FineWine |
-| `dxmt` | 25 + meson cross file | DXMT (`DXMT_COMMIT`) | `scripts/build-dxmt.sh` | FineWine |
+| `dxmt` | 26 + meson cross file | DXMT (`DXMT_COMMIT`) | `scripts/build-dxmt.sh` | FineWine |
 | `dxvk` | 3 | DXVK 1.10.3 from CrossOver's source archive | `scripts/build-dxvk.sh` | FineWine |
 | `gldirect` | 1 | GLDirect (`GLDIRECT_COMMIT`) | `scripts/build-gldirect.sh` | FineWine |
 | `mtld3d` | 3 | mtld3d v0.18.0 | `scripts/build-mtld3d.sh build` | FineWine |
@@ -1712,6 +1712,7 @@ order (two patches share the number `0009`). The DLLs are built for ARM64EC with
 | `0023` | opt in to concurrent Metal compilation and report archive hits to the detailed overlay | FineWine |
 | `0024` | a display's colour gamut is kept until the display or its profile changes | FineWine |
 | `0025` | borrow shader variant keys for the duration of a SQLite operation | FineWine |
+| `0026` | a new resource that finds a full upload batch is still filled | FineWine |
 
 - `0001-dxgi-hand-direct3d-12-swap-chains-to-wine-s-dxgi.patch` is the DXMT half of runtime
   patch 0007: DXMT's DXGI forwards swap chain creation for a Direct3D 12 command queue to
@@ -1846,6 +1847,11 @@ order (two patches share the number `0009`). The DLLs are built for ARM64EC with
   bindings before releasing the mapped bytes. A hit still owns a copy of the result after the
   reader unlocks. No cache format or locking change. Test: `tests/dxmt/run-shader-cache.sh`
   with a patched DXMT tree; append `--bench` to time warm hits without instrumentation.
+- `0026-d3d11-a-new-resource-that-finds-a-full-batch-is-still-filled.patch`: when the batch
+  that fills new textures and buffers was full, DXMT sent it and dropped the resource that did
+  not fit: 2 of 20000 textures lost their data, and some textures without data were magenta
+  instead of zero. The work now starts over in the next batch. Test:
+  `tests/runtime/d3d11-texture-init.c`.
 - `build-arm64ec-finewine.txt` is the meson cross file `scripts/build-dxmt.sh` builds DXMT with.
   It is DXMT's own ARM64EC cross file plus one linker flag (see the comment in the file).
 
