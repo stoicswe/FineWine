@@ -33,7 +33,7 @@ public struct RunnerHello: Codable, Equatable, Sendable {
     public func has(_ feature: String) -> Bool { features.contains(feature) }
 }
 
-/// One entry of `runner targets`: a VM a prefix can run its programs in.
+/// One entry of `runner targets`: an execution environment for a prefix.
 public struct RunnerTarget: Codable, Equatable, Identifiable, Sendable {
     public var id: String
     public var name: String
@@ -57,6 +57,13 @@ public struct RunnerTarget: Codable, Equatable, Identifiable, Sendable {
     }
 
     public var isAvailable: Bool { state != "unavailable" }
+}
+
+extension Array where Element == RunnerTarget {
+    /// Only this exact contract allows a caller to skip the target picker.
+    var hasSingleFEXTarget: Bool {
+        count == 1 && self[0].id == RuntimeStore.fexTarget && self[0].isAvailable
+    }
 }
 
 /// One entry of `runner programs`: a program installed in the target.
@@ -307,11 +314,57 @@ public struct RunnerClient: Sendable {
         self.runtimeID = runtimeID
     }
 
-    /// The only variables a runner gets (§2A.3).
+    /// The only variables a runner can inherit (§2A.3).
     public static let inheritedVariables = ["PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "SHELL"]
 
     public static func environment(from source: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
         source.filter { inheritedVariables.contains($0.key) }
+    }
+
+    /// Launch Services can restore the account HOME when opening an app bundle.
+    /// Keep local FEX state beside the explicitly selected development home,
+    /// for both queries and launches. Do not expose a new environment key or
+    /// change HOME for another runner that uses it to find its own data.
+    func processEnvironment(from source: [String: String] = ProcessInfo.processInfo.environment,
+                            home: URL = FileManager.default.homeDirectoryForCurrentUser,
+                            isolated: Bool = FineWinePaths.isIsolatedDevelopment) -> [String: String] {
+        var environment = Self.environment(from: source)
+        if runtimeID == RuntimeStore.fexRunnerID,
+           let base = FineWinePaths.developmentHome(environment: source, home: home, isolated: isolated) {
+            environment["HOME"] = base.path
+        }
+        return environment
+    }
+
+    /// Queries (including hello itself) use processEnvironment unchanged. Only a negotiated
+    /// Darwin FEX launch gets the app's typed preference and matching live channel.
+    func startEnvironment(for command: String?, from source: [String: String] = ProcessInfo.processInfo.environment,
+                          isolated: Bool = FineWinePaths.isIsolatedDevelopment) -> [String: String] {
+        var env = processEnvironment(from: source, isolated: isolated)
+        guard runtimeID == RuntimeStore.fexRunnerID, let command, ["launch", "run-file", "tool"].contains(command),
+              case .success(let hello)? = RunnerHelloCache.shared.hello(self) else { return env }
+        // Darwin Foundation can ignore an overridden TMPDIR. Invocation.write()
+        // uses its per-user directory; Python must verify that very directory,
+        // not the shell's hint. Keep other runners and queries untouched.
+        if command != "tool", hello.fexSettingsFeatures?.contains(.launchPolicy) == true {
+            env["TMPDIR"] = FileManager.default.temporaryDirectory.path
+        }
+        if hello.fexDisplayFeatures?.contains(.shaderOverlay) == true {
+            env[ShaderOverlay.environmentVariable] = ShaderOverlay.detail.rawValue
+            env["FINEWINE_SHADER_NOTIFY"] = ShaderOverlay.notificationName(isolated: isolated)
+        }
+        if hello.fexSettingsFeatures?.contains(.pipelineArchive) == true {
+            env[DarwinFEXGraphics.globalArchiveVariable] = DarwinFEXGraphics.globalArchiveGiB
+        }
+        if hello.fexSettingsFeatures?.contains(.mesaGraphics) == true {
+            env[DarwinFEXGraphics.globalMesaVariable] = DarwinFEXGraphics.globalMesaGiB
+        }
+        // Only local background preparation opts a DXMT renderer in. Unlike KK,
+        // sharing shader lists alone must never collect binary libraries.
+        if ShaderPreparation.prepares, DarwinFEXShaderPreparation.supports(hello) {
+            env[DarwinFEXGraphics.prepareVariable] = "1"
+        }
+        return env
     }
 
     /// How long a query may take (§2A.3 "Timing").
@@ -375,7 +428,7 @@ public struct RunnerClient: Sendable {
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
-        process.environment = Self.environment()
+        process.environment = processEnvironment()
         process.currentDirectoryURL = directory
         process.standardInput = FileHandle.nullDevice
         let out = Pipe(), err = Pipe()
@@ -468,6 +521,17 @@ public struct RunnerClient: Sendable {
         return (answer.ok, answer.reason)
     }
 
+    /// One FEX setup pass. This is not a launch: no program, folder grant,
+    /// command-line arguments or live renderer options may accompany the request.
+    func prepareWine(prefix: URL, target: String) throws -> Bool {
+        guard runtimeID == RuntimeStore.fexRunnerID, target == RuntimeStore.fexTarget,
+              case .success(let hello)? = RunnerHelloCache.shared.hello(self),
+              hello.fexSettingsFeatures?.contains(.wineAhead) == true else { return false }
+        struct Answer: Decodable { var prepared: Bool }
+        return try decodeQuery(Answer.self, ["prepare", "--prefix", prefix.path, "--target", target],
+                               in: prefix, timeout: 120).prepared
+    }
+
     /// The programs installed in the target; their icons are written into `icons`. May start
     /// the VM, so it has no time limit.
     public func programs(prefix: URL, target: String, icons: URL,
@@ -527,8 +591,11 @@ public struct RunnerClient: Sendable {
     /// has ended (and its stderr is read to the end), `onExit` gets its outcome, read with the
     /// result file at `result`.
     public func start(_ arguments: [String], in directory: URL?, log: URL, notes: [String] = [], result: URL?,
-                      onLine: (@Sendable (String) -> Void)? = nil,
+                      commandOutput: URL? = nil, onLine: (@Sendable (String) -> Void)? = nil,
                       onExit: @escaping @Sendable (RunnerOutcome) -> Void) throws -> Int32 {
+        guard Self.validateRunnerArguments(arguments) else {
+            throw FineWineError(tr("error.step_failed", executable.lastPathComponent, 127))
+        }
         let fm = FileManager.default
         let normalizedLog = log.standardizedFileURL
         let logName = normalizedLog.lastPathComponent
@@ -537,21 +604,31 @@ public struct RunnerClient: Sendable {
         }
         let logDirectory = normalizedLog.deletingLastPathComponent().standardizedFileURL
         try fm.createDirectory(at: logDirectory, withIntermediateDirectories: true)
+        // Keep result.json in the app-owned log directory even for a custom
+        // output. The runner never sees the selected path or receives an extra mount.
+        let handle: FileHandle
+        if let commandOutput {
+            guard runtimeID == RuntimeStore.fexRunnerID, let directory, let result,
+                  result.path == log.deletingPathExtension().appendingPathExtension("result.json").path else {
+                throw FineWineError(tr("command.invalid"))
+            }
+            handle = try DarwinFEXLaunchLog.openCommandOutput(commandOutput, prefix: directory,
+                                                            runner: executable.deletingLastPathComponent(), result: result)
+        } else {
+            let fd = open(normalizedLog.path, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0o644)
+            guard fd >= 0 else { throw FineWineError(tr("error.step_failed", normalizedLog.lastPathComponent, Int(errno))) }
+            handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        }
         if let result { try? fm.removeItem(at: result) }
-        // Both the runner's stdout and FineWine's copy of its stderr append to the one file.
-        let fd = open(normalizedLog.path, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0o644)
-        guard fd >= 0 else { throw FineWineError(tr("error.step_failed", normalizedLog.lastPathComponent, Int(errno))) }
-        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        let header = notes + ["FineWine: \(executable.path) " + arguments.map(Self.quoted).joined(separator: " ")]
+        let heading = runtimeID == RuntimeStore.fexRunnerID ? DarwinFEXLaunchLog.header(for: arguments.first)
+            : "FineWine: \(executable.path) " + arguments.map(Self.quoted).joined(separator: " ")
+        let header = notes + [heading]
         try? handle.write(contentsOf: Data((header.joined(separator: "\n") + "\n").utf8))
 
         let process = Process()
         process.executableURL = executable
-        guard Self.validateRunnerArguments(arguments) else {
-            throw FineWineError(tr("error.step_failed", executable.lastPathComponent, 127))
-        }
         process.arguments = arguments
-        process.environment = Self.environment()
+        process.environment = startEnvironment(for: arguments.first)
         process.currentDirectoryURL = directory
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = handle
@@ -646,8 +723,8 @@ extension WineRuntime {
     }
 }
 
-/// `hello` answers by runner executable (path, size and modification date): asked once, and a
-/// failure asked again after `retryAfter` seconds.
+/// Cache `hello` until the runner executable or its FEX build receipt changes.
+/// Failures are also retried after `retryAfter` seconds.
 public final class RunnerHelloCache: @unchecked Sendable {
     public static let shared = RunnerHelloCache()
     public var retryAfter: TimeInterval = 10
@@ -655,7 +732,7 @@ public final class RunnerHelloCache: @unchecked Sendable {
     public struct HelloError: Error, Sendable { public var description: String }
 
     private let lock = NSLock()
-    private var answers: [String: (answer: Result<RunnerHello, HelloError>, at: Date)] = [:]
+    private var answers: [String: (receipt: String?, answer: Result<RunnerHello, HelloError>, at: Date)] = [:]
 
     public init() {}
 
@@ -666,10 +743,21 @@ public final class RunnerHelloCache: @unchecked Sendable {
         return "\(executable.path)\u{0}\(size)\u{0}\(date)"
     }
 
+    // FEX can update WSD, Wine or the Swift plan without replacing runner.py. Check only
+    // the receipt's identity and change time; the runner verifies the components on hello.
+    private func receiptVersion(for client: RunnerClient) -> String? {
+        guard client.runtimeID == RuntimeStore.fexRunnerID else { return nil }
+        let receipt = client.executable.deletingLastPathComponent().appendingPathComponent("backend.json")
+        var info = stat()
+        guard lstat(receipt.path, &info) == 0 else { return nil }
+        return "\(info.st_ino):\(info.st_ctimespec.tv_sec):\(info.st_ctimespec.tv_nsec)"
+    }
+
     public func hello(_ client: RunnerClient) -> Result<RunnerHello, HelloError>? {
         let key = key(for: client.executable)
+        let receipt = receiptVersion(for: client)
         lock.lock()
-        if let known = answers[key] {
+        if let known = answers[key], known.receipt == receipt {
             if case .success = known.answer { lock.unlock(); return known.answer }
             if Date().timeIntervalSince(known.at) < retryAfter { lock.unlock(); return known.answer }
         }
@@ -678,7 +766,7 @@ public final class RunnerHelloCache: @unchecked Sendable {
         do { answer = .success(try client.hello()) }
         catch { answer = .failure(HelloError(description: String(describing: error))) }
         lock.lock()
-        answers[key] = (answer, Date())
+        answers[key] = (receipt, answer, Date())
         lock.unlock()
         return answer
     }

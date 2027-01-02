@@ -405,6 +405,7 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
     public var automaticDPI: Bool = true
     /// Screen DPI used when `automaticDPI` is off; 96 is 100% scaling.
     public var dpi: Int = 96
+    public static let dpiRange = 72...480
     /// Run programs inside one desktop window of this size instead of separate Mac windows.
     public var virtualDesktop: VirtualDesktop?
     public var leftOptionIsAlt: Bool = true
@@ -498,6 +499,9 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
     public var direct3D9Backend: Direct3D9Backend = .wined3d {
         didSet { legacyDirect3DOnVulkan = direct3D9Backend == .dxvk }
     }
+    /// The normal Wine default must not initialize Mesa on every x64 DXMT launch.
+    /// This is the automatic/explicit state of the existing D3D9 picker, not a second backend.
+    public var useDefaultD3D9: Bool = true
     /// The setting `direct3D9Backend` replaced ("Direct3D 9 and older on Vulkan"), kept equal to
     /// `direct3D9Backend == .dxvk` and still written: an older FineWine reading a newer file then
     /// keeps DXVK where it was chosen (and, as it re-saves only the keys it knows, writes this
@@ -542,8 +546,11 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
     public var renderScale: Int = 75
     public static let renderScaleRange = 50...95
     /// The render size as it is used: nil when it is not in effect.
-    public var effectiveRenderScale: Int? {
-        guard !metalFXUpscaling, renderSizeEnabled else { return nil }
+    public var effectiveRenderScale: Int? { renderScaleForBackend(automaticUpscaling: true) }
+
+    /// Backends without automatic upscaling can still offer a fixed render size.
+    public func renderScaleForBackend(automaticUpscaling: Bool) -> Int? {
+        guard renderSizeEnabled, !(automaticUpscaling && metalFXUpscaling) else { return nil }
         return min(max(renderScale, Self.renderScaleRange.lowerBound), Self.renderScaleRange.upperBound)
     }
     /// Whether upscaling is on when a program starts.
@@ -609,6 +616,26 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
     /// Downloads stays linked unless the user keeps it too.
     public var foldersKeptInPrefix: [ProtectedMacFolder] = [.documents] {
         didSet { foldersKeptInPrefix = Self.alwaysKeepingDocuments(foldersKeptInPrefix) }
+    }
+
+    /// Older FEX prefixes did not expose Downloads. Absence of the common Wine
+    /// preference must never by itself opt in to a host mount.
+    public var keepFEXDownloadsInPrefix: Bool = true
+
+    /// Both preferences can keep Downloads private. Only an explicit selection
+    /// can remove that restriction; the per-Mac grant is checked separately.
+    public var keepsFEXDownloadsPrivate: Bool {
+        get { keepFEXDownloadsInPrefix || foldersKeptInPrefix.contains(.downloads) }
+        set {
+            keepFEXDownloadsInPrefix = newValue
+            if !newValue { foldersKeptInPrefix.removeAll { $0 == .downloads } }
+        }
+    }
+
+    /// Applying a profile or restoring a snapshot must not replace local folder choices.
+    public mutating func preserveFEXFolders(from local: PrefixSettings) {
+        foldersKeptInPrefix = local.foldersKeptInPrefix
+        keepFEXDownloadsInPrefix = local.keepFEXDownloadsInPrefix
     }
 
     static func alwaysKeepingDocuments(_ folders: [ProtectedMacFolder]) -> [ProtectedMacFolder] {
@@ -688,6 +715,8 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
     public var streamlineLog: Bool = false
     /// The log's file name, at the top of the prefix's C: drive.
     public static let streamlineLogName = "streamline.log"
+    static let streamlineLogVariables = [("SL_LOG_LEVEL", "2"), ("SL_LOG_PATH", "C:\\"),
+                                         ("SL_LOG_NAME", streamlineLogName)]
     /// Turns on the logging needed to find out why a game fails, in every layer, written per
     /// launch beside the launch log. Off by default; off changes nothing.
     public var debugLogging: Bool = false
@@ -698,6 +727,17 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
     /// web-view launchers do all the time, so a long session's log would grow to gigabytes; an
     /// exception that ends a program is reported as an error anyway.
     public static let debugLoggingWineChannels = "+timestamp,+pid,err+all,fixme+all,warn+threadname,+loaddll"
+
+    var defaultWineDebugChannels: String {
+        if debugChannels.isEmpty || debugChannels == "-all" {
+            return debugLogging ? Self.debugLoggingWineChannels : "-all"
+        }
+        return debugChannels
+    }
+
+    var wineDebugChannels: String {
+        environment.last { $0.name == "WINEDEBUG" }?.value ?? defaultWineDebugChannels
+    }
 
     public init() {}
 
@@ -748,9 +788,14 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         // A prefix saved before the choice existed had DXVK on or off; an unknown choice (from a
         // newer FineWine) falls back to what the older key says.
         let onVulkan = try c.decodeIfPresent(Bool.self, forKey: .legacyDirect3DOnVulkan) ?? false
-        direct3D9Backend = (try? c.decodeIfPresent(Direct3D9Backend.self, forKey: .direct3D9Backend))
-            ?? (onVulkan ? .dxvk : d.direct3D9Backend)
+        let d3d9 = try? c.decode(Direct3D9Backend.self, forKey: .direct3D9Backend)
+        direct3D9Backend = d3d9 ?? (onVulkan ? .dxvk : d.direct3D9Backend)
         legacyDirect3DOnVulkan = direct3D9Backend == .dxvk
+        // Older profiles wrote WineD3D even at its default. DXVK and mtld3d were
+        // explicit choices, but a missing/unknown backend must never opt in to Mesa.
+        let automatic = try c.decodeIfPresent(Bool.self, forKey: .useDefaultD3D9)
+            ?? (direct3D9Backend == .wined3d)
+        useDefaultD3D9 = automatic || (d3d9 == nil && !onVulkan)
         // Unknown choices (from a newer FineWine) fall back to MoltenVK and Wine's vkd3d.
         vulkanDriver = (try? c.decodeIfPresent(VulkanDriver.self, forKey: .vulkanDriver)) ?? d.vulkanDriver
         direct3D12Backend = (try? c.decodeIfPresent(Direct3D12Backend.self, forKey: .direct3D12Backend)) ?? d.direct3D12Backend
@@ -789,6 +834,7 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         startWineAhead = try c.decodeIfPresent(Bool.self, forKey: .startWineAhead) ?? d.startWineAhead
         // A folder this FineWine does not know (from a newer one) is dropped.
         // Settings stored before Documents was always kept get it too.
+        keepFEXDownloadsInPrefix = try c.decodeIfPresent(Bool.self, forKey: .keepFEXDownloadsInPrefix) ?? true
         foldersKeptInPrefix = Self.alwaysKeepingDocuments(((try? c.decodeIfPresent([String].self, forKey: .foldersKeptInPrefix)) ?? nil)
             .map { $0.compactMap(ProtectedMacFolder.init(rawValue:)) } ?? d.foldersKeptInPrefix)
         hideWineExports = try c.decodeIfPresent(Bool.self, forKey: .hideWineExports) ?? d.hideWineExports
@@ -842,7 +888,7 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         if !windowsBuild.isEmpty, UInt32(windowsBuild) == nil {
             problems.append(tr("validation.win_build_number"))
         }
-        if !automaticDPI, !(72...480).contains(dpi) {
+        if !automaticDPI, !Self.dpiRange.contains(dpi) {
             problems.append(tr("validation.dpi_range"))
         }
         if let desktop = virtualDesktop, desktop.width < 640 || desktop.height < 480 {
@@ -885,6 +931,12 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         guard retinaMode else { return 96 }
         let scale = min(max(displayScale, 1), 4)
         return Int((96 * scale).rounded())
+    }
+
+    /// Only the settings shared by all Wine displays. A bridged driver does not
+    /// need the rest of the native runtime's version or shell registry settings.
+    func dpiEdit(displayScale: Double) -> RegistryEdit {
+        .dword(Self.desktopKey, "LogPixels", UInt32(clamping: effectiveDPI(displayScale: displayScale)))
     }
 
     /// The pixel sizes a full-screen program sees with high-resolution mode on vs. off on a
@@ -938,25 +990,21 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         windowsBuild.isEmpty ? windowsVersion.defaultBuild : windowsBuild
     }
 
-    /// `appearance` is the Mac's current look; with it and `macAppearance` on, the edits also
-    /// style Windows controls to match. `displayScale` is the main display's backing scale
-    /// factor (2 on a Retina display), used for automatic DPI.
-    public func registryEdits(replacing previous: PrefixSettings? = nil,
-                              appearance: MacAppearance? = nil,
-                              displayScale: Double = 1) -> [RegistryEdit] {
+    /// Shared by both Wine backends. The previous names are already registry value names;
+    /// normalizing them again could strip a second `.dll` and delete a different override.
+    func windowsRegistryEdits(replacingBuild: Bool, previousOverrides: [String]) -> [RegistryEdit] {
         var edits: [RegistryEdit] = [.string(Self.wineKey, "Version", windowsVersion.rawValue)]
 
         // The build the prefix reports. With none of its own and no default for the version,
         // Wine's own is written back if an earlier one was written, so that switching from
         // Windows 11 (or clearing a typed build) does not leave the old number behind.
-        if let build = effectiveWindowsBuild ?? (previous?.effectiveWindowsBuild != nil ? windowsVersion.wineBuild : nil) {
+        if let build = effectiveWindowsBuild ?? (replacingBuild ? windowsVersion.wineBuild : nil) {
             edits.append(.string(Self.currentVersionKey, "CurrentBuild", build))
             edits.append(.string(Self.currentVersionKey, "CurrentBuildNumber", build))
         }
 
         let current = Set(dllOverrides.map { DLLOverride.normalizedName($0.name) })
-        for old in previous?.dllOverrides ?? [] {
-            let name = DLLOverride.normalizedName(old.name)
+        for name in previousOverrides {
             if !name.isEmpty, !current.contains(name) { edits.append(.delete(Self.overridesKey, name)) }
         }
         for override in dllOverrides {
@@ -964,18 +1012,32 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
             guard !name.isEmpty else { continue }
             edits.append(.string(Self.overridesKey, name, override.order.rawValue))
         }
+        return edits
+    }
 
+    func virtualDesktopEdits(removeIfDisabled: Bool) -> [RegistryEdit] {
+        guard let desktop = virtualDesktop else {
+            // Like winecfg, disable the desktop without erasing its remembered size.
+            return removeIfDisabled ? [.delete(Self.explorerKey, "Desktop")] : []
+        }
+        return [.string(Self.explorerKey, "Desktop", "Default"),
+                .string(Self.desktopsKey, "Default", "\(desktop.width)x\(desktop.height)")]
+    }
+
+    /// `appearance` is the Mac's current look; with it and `macAppearance` on, the edits also
+    /// style Windows controls to match. `displayScale` is the main display's backing scale
+    /// factor (2 on a Retina display), used for automatic DPI.
+    public func registryEdits(replacing previous: PrefixSettings? = nil,
+                              appearance: MacAppearance? = nil,
+                              displayScale: Double = 1) -> [RegistryEdit] {
+        let names = previous?.dllOverrides.map { DLLOverride.normalizedName($0.name) } ?? []
+        var edits = windowsRegistryEdits(replacingBuild: previous?.effectiveWindowsBuild != nil, previousOverrides: names)
         edits.append(.string(Self.macDriverKey, "RetinaMode", retinaMode ? "y" : "n"))
         edits.append(.string(Self.macDriverKey, "LeftOptionIsAlt", leftOptionIsAlt ? "y" : "n"))
         edits.append(.string(Self.macDriverKey, "RightOptionIsAlt", rightOptionIsAlt ? "y" : "n"))
-        edits.append(.dword(Self.desktopKey, "LogPixels", UInt32(max(effectiveDPI(displayScale: displayScale), 0))))
+        edits.append(dpiEdit(displayScale: displayScale))
 
-        if let desktop = virtualDesktop {
-            edits.append(.string(Self.explorerKey, "Desktop", "Default"))
-            edits.append(.string(Self.desktopsKey, "Default", "\(desktop.width)x\(desktop.height)"))
-        } else {
-            edits.append(.delete(Self.explorerKey, "Desktop"))
-        }
+        edits += virtualDesktopEdits(removeIfDisabled: true)
 
         // The localized names of Windows' Chinese, Japanese and Korean fonts (宋体, ＭＳ ゴシック,
         // 맑은 고딕, ...); the runtime's wine.inf maps the English ones. See CJKFonts.
@@ -991,6 +1053,17 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
 
     // MARK: Environment
 
+    /// Compiler options common to the ARM64EC and whole-Wine FEX engines.
+    /// Keep identity/compatibility switches and arbitrary environment overrides out.
+    var fexCompilerOptions: [(name: String, value: String)] {
+        var out: [(String, String)] = []
+        if compactBlockRecords { out.append(("FEX_COMPACTBLOCKRECORDS", "1")) }
+        if checkRewrittenCode { out.append(("FEX_SMCCHECKS", "full")) }
+        if translateSingleBlocks { out.append(("FEX_MULTIBLOCK", "0")) }
+        if fastX87 { out.append(("FEX_X87REDUCEDPRECISION", "1")) }
+        return out
+    }
+
     /// The environment variables these settings add to every Wine process in the prefix. The
     /// user's own variables come last so they can override anything above them.
     /// `capabilities` are the FineWine features the runtime has (`WineRuntime.capabilities`):
@@ -1004,7 +1077,7 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
                                      kosmicKrispTakesDLSS: Bool = false)
         -> [(name: String, value: String)] {
         func has(_ capability: RuntimeCapability) -> Bool { capabilities.contains(capability) }
-        var out: [(String, String)] = [("WINEDEBUG", debugChannels.isEmpty ? "-all" : debugChannels)]
+        var out: [(String, String)] = [("WINEDEBUG", defaultWineDebugChannels)]
         switch syncMode {
         case .standard: break
         case .msync: if has(.msync) { out.append(("WINEMSYNC", "1")) }
@@ -1042,21 +1115,14 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
         if has(.compatSwitches), hideWineExports { out.append(("FINEWINE_HIDE_WINE_EXPORTS", "1")) }
         if has(.emulator), hideHypervisor { out.append(("FEX_HIDEHYPERVISORBIT", "1")) }
         if has(.zeroPages), zeroPages { out.append(("FINEWINE_ZERO_PAGES", "1")) }
-        if has(.emulator), compactBlockRecords { out.append(("FEX_COMPACTBLOCKRECORDS", "1")) }
-        if has(.emulator), checkRewrittenCode { out.append(("FEX_SMCCHECKS", "full")) }
-        if has(.emulator), translateSingleBlocks { out.append(("FEX_MULTIBLOCK", "0")) }
+        if has(.emulator) { out += fexCompilerOptions }
         if has(.aceCallbacks), !aceKernelCallbacks { out.append(("FINEWINE_ACE_CALLBACKS", "0")) }
-        if has(.emulator), fastX87 { out.append(("FEX_X87REDUCEDPRECISION", "1")) }
         if has(.rawMouse), rawMouse { out.append(("FINEWINE_RAW_MOUSE", "1")) }
         if has(.audioDevicePeriod), !matchAudioDevicePeriod { out.append(("FINEWINE_AUDIO_DEVICE_PERIOD", "0")) }
         if has(.restoreGamma), !restoreGamma { out.append(("FINEWINE_RESTORE_GAMMA", "0")) }
         if has(.nativeDisplayMode), nativeDisplayMode { out.append(("FINEWINE_NATIVE_DISPLAY_MODE", "1")) }
         if has(.dualSense) { out += dualSenseVariables() }
-        if streamlineLog {
-            out.append(("SL_LOG_LEVEL", "2"))       // 2: verbose
-            out.append(("SL_LOG_PATH", "C:\\"))
-            out.append(("SL_LOG_NAME", Self.streamlineLogName))
-        }
+        if streamlineLog { out += Self.streamlineLogVariables }
         if debugLogging {
             // What the layers that only write to stderr (into the launch log) say. The files
             // of the layers that write their own (DXMT, DXVK, vkd3d-proton, KosmicKrisp) are
@@ -1069,8 +1135,6 @@ public struct PrefixSettings: Codable, Equatable, Sendable {
             // MESA_KK_GPU_CAPTURE* and MESA_VK_ABORT_ON_DEVICE_LOSS; Metal's MTL_DEBUG_LAYER and
             // MTL_SHADER_VALIDATION; FEX's code dumps and disassembly; mtld3d's RUST_LOG (it
             // stays at info, and its log is collected already).
-            // Wine: only in place of the default; channels the user typed are kept.
-            if debugChannels.isEmpty || debugChannels == "-all" { out[0] = ("WINEDEBUG", Self.debugLoggingWineChannels) }
             // Wine's vkd3d keeps err/fixme/message with this; vkd3d-proton's API channel.
             out.append(("VKD3D_DEBUG", "fixme"))
             // vkd3d-proton's shader channel (Wine's vkd3d does not read it).
@@ -1149,26 +1213,54 @@ public struct PrefixRegistrySnapshot: Equatable, Sendable {
 
     public init() {}
 
+    // Both readers select these sections. The ordinary prefix reader can also
+    // skip individual values; FEX reads bounded sections from pinned files.
+    static let wineKey = #"Software\Wine"#
+    static let currentVersionKey = #"Software\Microsoft\Windows NT\CurrentVersion"#
+    private static let overrides = #"Software\Wine\DllOverrides"#
+    private static let driver = #"Software\Wine\Mac Driver"#
+    private static let desktop = #"Control Panel\Desktop"#
+    private static let explorer = #"Software\Wine\Explorer"#
+    private static let desktops = #"Software\Wine\Explorer\Desktops"#
+    static let userFields: [String: Set<String>] = [
+        wineKey: ["Version"], overrides: [], driver: ["RetinaMode"], desktop: ["LogPixels"],
+        explorer: ["Desktop"], desktops: ["Default"]
+    ]
+    static let systemFields: [String: Set<String>] = [currentVersionKey: ["CurrentBuild"]]
+
     /// Reads `user.reg` and `system.reg` from a prefix. Missing files give an empty snapshot.
     public static func read(prefix: URL) -> PrefixRegistrySnapshot {
-        var snapshot = PrefixRegistrySnapshot()
-        if let user = try? WineRegistryReader(contentsOf: prefix.appendingPathComponent("user.reg")) {
-            snapshot.windowsVersion = user.string(key: #"Software\Wine"#, name: "Version")
-            for (name, value) in user.values(key: #"Software\Wine\DllOverrides"#) {
-                if case .string(let order) = value { snapshot.dllOverrides[name] = order }
-            }
-            snapshot.retinaMode = user.string(key: #"Software\Wine\Mac Driver"#, name: "RetinaMode").map {
-                $0.lowercased().hasPrefix("y")
-            }
-            snapshot.dpi = user.dword(key: #"Control Panel\Desktop"#, name: "LogPixels").map(Int.init)
-            if user.string(key: #"Software\Wine\Explorer"#, name: "Desktop") != nil {
-                snapshot.virtualDesktop = user.string(key: #"Software\Wine\Explorer\Desktops"#, name: "Default")
+        var result = Self()
+        if let user = try? WineRegistryReader(contentsOf: prefix.appendingPathComponent("user.reg"), selecting: userFields) {
+            result.readUser(user)
+        }
+        if let system = try? WineRegistryReader(contentsOf: prefix.appendingPathComponent("system.reg"),
+                                                selecting: systemFields) {
+            result.windowsBuild = currentBuild(in: system)
+        }
+        return result
+    }
+
+    static func currentBuild(in system: WineRegistryReader) -> String? {
+        system.string(key: currentVersionKey, name: "CurrentBuild")
+    }
+
+    /// Defaults preserve Wine's historical interpretation of RetinaMode and
+    /// its remembered Default desktop. The FEX reader supplies stricter rules.
+    mutating func readUser(_ user: WineRegistryReader, field: (String) -> String? = { $0 },
+                           retina: (String) -> Bool? = { $0.lowercased().hasPrefix("y") },
+                           desktopName: (String) -> String = { _ in "Default" }) {
+        windowsVersion = user.string(key: Self.wineKey, name: "Version").flatMap(field)
+        for (name, value) in user.values(key: Self.overrides) {
+            // An empty order explicitly disables the library.
+            if case .string(let order) = value, field(name) != nil, order.isEmpty || field(order) != nil {
+                dllOverrides[name] = order
             }
         }
-        if let system = try? WineRegistryReader(contentsOf: prefix.appendingPathComponent("system.reg")) {
-            snapshot.windowsBuild = system.string(key: #"Software\Microsoft\Windows NT\CurrentVersion"#,
-                                                  name: "CurrentBuild")
+        retinaMode = user.string(key: Self.driver, name: "RetinaMode").flatMap(retina)
+        dpi = user.dword(key: Self.desktop, name: "LogPixels").map(Int.init)
+        if let active = user.string(key: Self.explorer, name: "Desktop").flatMap(field) {
+            virtualDesktop = user.string(key: Self.desktops, name: desktopName(active)).flatMap(field)
         }
-        return snapshot
     }
 }

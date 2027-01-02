@@ -14,6 +14,7 @@
  * pixel in its middle), which only the Mac's drawing does.
  *
  *   mac-look.exe controls <out.bmp> [v6]
+ *   mac-look.exe sample <out.bmp> [v6]   compare ordinary/default fills without assuming a blue accent
  *
  * By hand (with FINEWINE_LIVE_CONTROLS=1, runtime patch 0110, the controls are live AppKit ones):
  *
@@ -72,23 +73,40 @@ static HANDLE activate_v6( ULONG_PTR *cookie )
     return act;
 }
 
-static void save_bmp( const WCHAR *name, HDC dc, HBITMAP bitmap, int width, int height )
+static BOOL save_bmp( const WCHAR *name, HDC dc, HBITMAP bitmap, int width, int height )
 {
     BITMAPINFO info = { { sizeof(info.bmiHeader), width, height, 1, 32, BI_RGB } };
     BITMAPFILEHEADER header = { 0x4d42 };
-    DWORD size = width * height * 4, written;
-    void *bits = malloc( size );
+    DWORD size = width * height * sizeof(RGBQUAD), written;
+    RGBQUAD *bits = malloc( size );
+    BOOL ok = FALSE;
     HANDLE file;
+    int lines, i;
 
-    GetDIBits( dc, bitmap, 0, height, bits, &info, DIB_RGB_COLORS );
+    if (!bits) return FALSE;
+    lines = GetDIBits( dc, bitmap, 0, height, bits, &info, DIB_RGB_COLORS );
+    if (lines != height)
+    {
+        printf( "mac-look: GetDIBits returned %d of %d rows\n", lines, height );
+        goto done;
+    }
+
+    /* This is a flattened screenshot. Some readers treat BI_RGB's reserved
+     * byte as alpha. Make only the exported copy opaque, preserving BGR. */
+    for (i = 0; i < width * height; ++i) bits[i].rgbReserved = 0xff;
+
     header.bfOffBits = sizeof(header) + sizeof(info.bmiHeader);
     header.bfSize = header.bfOffBits + size;
     file = CreateFileW( name, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL );
-    WriteFile( file, &header, sizeof(header), &written, NULL );
-    WriteFile( file, &info.bmiHeader, sizeof(info.bmiHeader), &written, NULL );
-    WriteFile( file, bits, size, &written, NULL );
-    CloseHandle( file );
+    if (file == INVALID_HANDLE_VALUE) goto done;
+    ok = WriteFile( file, &header, sizeof(header), &written, NULL ) && written == sizeof(header) &&
+         WriteFile( file, &info.bmiHeader, sizeof(info.bmiHeader), &written, NULL ) && written == sizeof(info.bmiHeader) &&
+         WriteFile( file, bits, size, &written, NULL ) && written == size;
+    if (!CloseHandle( file )) ok = FALSE;
+    if (!ok) DeleteFileW( name );
+done:
     free( bits );
+    return ok;
 }
 
 static void pump( DWORD ms )
@@ -106,18 +124,20 @@ static void pump( DWORD ms )
     }
 }
 
-static int controls( const WCHAR *out, BOOL v6 )
+static int controls( const WCHAR *out, BOOL v6, BOOL sample )
 {
     INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_PROGRESS_CLASS | ICC_BAR_CLASSES | ICC_UPDOWN_CLASS | ICC_STANDARD_CLASSES };
     HINSTANCE inst = GetModuleHandleW( NULL );
     NONCLIENTMETRICSW ncm = { sizeof(ncm) };
     ULONG_PTR cookie = 0;
-    HWND main, w, def;
+    HWND main, w, def, ordinary;
     HFONT font;
     HDC dc, mem;
     HBITMAP bitmap;
+    HGDIOBJ previous;
+    BOOL saved = FALSE;
     RECT rc, defrc;
-    COLORREF mid;
+    COLORREF mid, normal;
     int width, height;
 
     if (v6 && activate_v6( &cookie ) == INVALID_HANDLE_VALUE)
@@ -135,7 +155,7 @@ static int controls( const WCHAR *out, BOOL v6 )
     (w = CreateWindowExW( 0, cls, text, WS_CHILD | WS_VISIBLE | (style), x, y, cx, cy, main, NULL, inst, NULL ), \
      SendMessageW( w, WM_SETFONT, (WPARAM)font, 0 ), w)
 
-    CHILD( L"BUTTON", L"Cancel", BS_PUSHBUTTON, 16, 16, 90, 26 );
+    ordinary = CHILD( L"BUTTON", L"Cancel", BS_PUSHBUTTON, 16, 16, 90, 26 );
     def = CHILD( L"BUTTON", L"Install", BS_DEFPUSHBUTTON, 116, 16, 90, 26 );
     CHILD( L"BUTTON", L"Disabled", BS_PUSHBUTTON | WS_DISABLED, 216, 16, 90, 26 );
     w = CHILD( L"BUTTON", L"Checked", BS_AUTOCHECKBOX, 16, 54, 110, 20 );
@@ -166,24 +186,46 @@ static int controls( const WCHAR *out, BOOL v6 )
     UpdateWindow( main );
     pump( 1500 );
 
-    GetClientRect( main, &rc );
+    if (!GetClientRect( main, &rc ) || rc.right <= 0 || rc.bottom <= 0)
+    {
+        DestroyWindow( main );
+        return 1;
+    }
     width = rc.right;
     height = rc.bottom;
     dc = GetDC( main );
     mem = CreateCompatibleDC( dc );
     bitmap = CreateCompatibleBitmap( dc, width, height );
-    SelectObject( mem, bitmap );
-    BitBlt( mem, 0, 0, width, height, dc, 0, 0, SRCCOPY );
+    if (!dc || !mem || !bitmap) goto done;
+    previous = SelectObject( mem, bitmap );
+    if (!previous || !BitBlt( mem, 0, 0, width, height, dc, 0, 0, SRCCOPY )) goto done;
 
-    GetWindowRect( def, &defrc );
+    if (!GetWindowRect( ordinary, &defrc )) goto done;
+    MapWindowPoints( NULL, main, (POINT *)&defrc, 2 );
+    normal = GetPixel( mem, defrc.left + 8, (defrc.top + defrc.bottom) / 2 );
+    if (!GetWindowRect( def, &defrc )) goto done;
     MapWindowPoints( NULL, main, (POINT *)&defrc, 2 );
     mid = GetPixel( mem, defrc.left + 8, (defrc.top + defrc.bottom) / 2 );
 
-    save_bmp( out, mem, bitmap, width, height );
-    ReleaseDC( main, dc );
-    DeleteDC( mem );
+    /* Deselect the bitmap before calling GetDIBits. */
+    if (SelectObject( mem, previous )) saved = save_bmp( out, dc, bitmap, width, height );
+done:
+    if (mem) DeleteDC( mem );
+    if (bitmap) DeleteObject( bitmap );
+    if (dc) ReleaseDC( main, dc );
     DestroyWindow( main );
 
+    if (!saved)
+    {
+        printf( "mac-look: failed to capture or write the control bitmap\n" );
+        return 1;
+    }
+    if (sample)
+    {
+        if (normal == CLR_INVALID || mid == CLR_INVALID) return 1;
+        printf( "mac-look sample: normal=%06lx default=%06lx\n", normal, mid );
+        return 0;
+    }
     if (!(GetBValue( mid ) > 160 && GetBValue( mid ) > GetRValue( mid ) + 60))
     {
         printf( "mac-look controls: the default button is not in the accent colour (%06lx)\n", mid );
@@ -338,7 +380,8 @@ int wmain( int argc, WCHAR **argv )
 {
     if (argc >= 2 && !wcscmp( argv[1], L"demo" )) return demo();
     if (argc >= 4 && !wcscmp( argv[1], L"msgbox" )) return msgbox( wcstoul( argv[2], NULL, 10 ), _wtoi( argv[3] ) );
-    if (argc >= 3 && !wcscmp( argv[1], L"controls" )) return controls( argv[2], argc >= 4 && !wcscmp( argv[3], L"v6" ) );
+    if (argc >= 3 && (!wcscmp( argv[1], L"controls" ) || !wcscmp( argv[1], L"sample" )))
+        return controls( argv[2], argc >= 4 && !wcscmp( argv[3], L"v6" ), !wcscmp( argv[1], L"sample" ) );
     printf( "usage: mac-look.exe msgbox <type> <id> | controls <out.bmp> [v6]\n" );
     return 2;
 }

@@ -51,21 +51,143 @@ enum ConfigCategory: String, CaseIterable, Identifiable {
     private var keys: [String] {
         switch self {
         case .general: return ["app.default", "app.none", "config.build_number_detail", "config.build_number_label", "config.nonunicode_detail", "config.nonunicode_label", "config.runtime_label", "config.runtime_upgrade_ask_again", "config.runtime_upgrade_off_detail", "config.runtime_upgrade_off_label", "config.win_version_label", "config.windows_card", "profile.card", "profile.card_footnote", "profile.delete", "profile.detach", "profile.export", "profile.import", "profile.label", "profile.manage", "profile.no_profiles", "profile.none", "profile.rename", "profile.save_new", "profile.update"]
-        case .graphics: return ["config.auto_dpi_desc_normal", "config.auto_dpi_desc_retina", "config.auto_dpi_title", "config.d3d12_label", "config.d3d9_label", "config.direct3d_label", "config.dlss_metalfx_dxmt_desc", "config.dlss_metalfx_general_desc", "config.dlss_metalfx_title", "config.fullscreen_detail", "config.fullscreen_label", "config.game_fixes_desc", "config.game_fixes_title", "gamefix.choose_detail", "gamefix.choose_label", "config.game_mode_desc", "config.game_mode_title", "config.graphics_card", "config.height_label", "config.hide_wine_desc", "config.hide_wine_title", "config.hoyoverse_steam_desc", "config.hoyoverse_steam_title", "config.metal_hud_desc", "config.metal_hud_title", "config.metalfx_upscale_desc", "config.metalfx_upscale_title", "config.retina_metalfx_action", "config.retina_metalfx_hint", "config.native_display_mode_desc", "config.native_display_mode_title", "config.pipeline_archive_desc", "config.pipeline_archive_title", "config.render_size_desc", "config.render_size_title", "config.report_nvidia_desc", "config.report_nvidia_title", "config.restore_gamma_desc", "config.restore_gamma_title", "config.retina_desc", "config.retina_desc_scaled", "config.retina_title", "config.rounded_windows_desc", "config.rounded_windows_title", "config.screen_dpi_detail", "config.screen_dpi_label", "config.skip_unreal_setup_desc", "config.skip_unreal_setup_title", "config.star_rail_desc", "config.star_rail_title", "config.start_wine_ahead_desc", "config.start_wine_ahead_title", "config.trust_finewine_nvngx_desc", "config.trust_finewine_nvngx_title", "config.tune_compile_desc", "config.tune_compile_title", "config.virtual_desktop_desc", "config.virtual_desktop_title", "config.vulkan_driver_detail", "config.vulkan_driver_label", "config.width_label", "shadercache.card", "shadercache.inherit", "app.default", "shadercache.limits", "shadercache.legacy", "shadercache.archive_limit", "shadercache.mesa_limit", "shadercache.presets", "shadercache.unlimited", "shadercache.clear", "shadercache.clear_all", "shadercache.clear_all_message", "shadercache.clear_all_title", "shadercache.footnote", "shadercache.none", "shadercache.running", "shadercache.shared_header", "shadercache.show", "shadercache.total"]
+        case .graphics: return ["config.ace_callbacks_desc", "config.ace_callbacks_title", "config.auto_dpi_desc_normal", "config.auto_dpi_desc_retina", "config.auto_dpi_title", "config.d3d12_label", "config.d3d9_label", "config.direct3d_label", "config.dlss_metalfx_dxmt_desc", "config.dlss_metalfx_general_desc", "config.dlss_metalfx_title", "config.fullscreen_detail", "config.fullscreen_label", "config.game_fixes_desc", "config.game_fixes_title", "gamefix.choose_detail", "gamefix.choose_label", "config.game_mode_desc", "config.game_mode_title", "config.graphics_card", "config.height_label", "config.hide_wine_desc", "config.hide_wine_title", "config.hoyoverse_steam_desc", "config.hoyoverse_steam_title", "config.metal_hud_desc", "config.metal_hud_title", "config.metalfx_upscale_desc", "config.metalfx_upscale_title", "config.retina_metalfx_action", "config.retina_metalfx_hint", "config.native_display_mode_desc", "config.native_display_mode_title", "config.pipeline_archive_desc", "config.pipeline_archive_title", "config.render_size_desc", "config.render_size_title", "config.report_nvidia_desc", "config.report_nvidia_title", "config.restore_gamma_desc", "config.restore_gamma_title", "config.retina_desc", "config.retina_desc_scaled", "config.retina_title", "config.rounded_windows_desc", "config.rounded_windows_title", "config.screen_dpi_detail", "config.screen_dpi_label", "config.skip_unreal_setup_desc", "config.skip_unreal_setup_title", "config.star_rail_desc", "config.star_rail_title", "config.start_wine_ahead_desc", "config.start_wine_ahead_title", "config.trust_finewine_nvngx_desc", "config.trust_finewine_nvngx_title", "config.tune_compile_desc", "config.tune_compile_title", "config.virtual_desktop_desc", "config.virtual_desktop_title", "config.vulkan_driver_detail", "config.vulkan_driver_label", "config.width_label", "shadercache.card", "shadercache.inherit", "app.default", "shadercache.limits", "shadercache.legacy", "shadercache.archive_limit", "shadercache.mesa_limit", "shadercache.presets", "shadercache.unlimited", "shadercache.clear", "shadercache.clear_all", "shadercache.clear_all_message", "shadercache.clear_all_title", "shadercache.footnote", "shadercache.none", "shadercache.running", "shadercache.shared_header", "shadercache.show", "shadercache.total"]
         case .performance: return ["config.audio_period_desc", "config.audio_period_title", "config.compact_records_desc", "config.compact_records_title", "config.fast_x87_desc", "config.fast_x87_title", "config.hide_hypervisor_desc", "config.hide_hypervisor_title", "config.perf_card", "config.sync_detail", "config.sync_label", "config.zero_pages_desc", "config.zero_pages_title"]
         case .appearance: return ["config.appearance_card", "config.appearance_footnote", "config.live_controls_desc", "config.live_controls_title", "config.mac_appearance_desc", "config.mac_appearance_title", "config.mac_file_dialogs_desc", "config.mac_file_dialogs_title", "config.mac_font_desc", "config.mac_font_title", "config.mac_icons_desc", "config.mac_icons_title", "config.mac_menu_bar_desc", "config.mac_menu_bar_title", "config.mac_menus_desc", "config.mac_menus_title", "config.mac_message_boxes_desc", "config.mac_message_boxes_title", "config.mac_pickers_desc", "config.mac_pickers_title", "config.mac_progress_desc", "config.mac_progress_title", "config.mac_shell_desc", "config.mac_shell_title", "config.native_troubleshooting_desc", "config.native_troubleshooting_title"]
         case .folders: return ["config.folder_keep_desc", "config.folder_keep_title", "config.folders_card", "config.folders_footnote"]
-        case .input: return ["config.ds_bluetooth_desc", "config.ds_bluetooth_title", "config.ds_ds4_desc", "config.ds_ds4_title", "config.ds_edge_desc", "config.ds_edge_title", "config.ds_rumble_improved_desc", "config.ds_rumble_improved_title", "config.ds_trigger_l2_label", "config.ds_trigger_r2_label", "config.ds_trigger_replace_desc", "config.ds_trigger_replace_title", "config.ds_xinput_detail", "config.ds_xinput_label", "config.ds_xinput_pad_note", "config.dualsense_card", "config.dualsense_footnote", "config.keyboard_card", "config.left_opt_alt", "config.raw_mouse_desc", "config.raw_mouse_title", "config.right_opt_alt"]
+        case .input: return ["config.ds_bluetooth_desc", "config.ds_bluetooth_title", "config.ds_ds4_desc", "config.ds_ds4_title", "config.ds_edge_desc", "config.ds_edge_title", "config.ds_rumble_improved_desc", "config.ds_rumble_improved_title", "config.ds_trigger_l2_label", "config.ds_trigger_r2_label", "config.ds_trigger_detail", "config.ds_trigger_strength", "config.ds_trigger_strength_default", "config.ds_trigger_replace_desc", "config.ds_trigger_replace_title", "config.ds_xinput_detail", "config.ds_xinput_label", "config.ds_xinput_pad_note", "config.dualsense_card", "config.dualsense_footnote", "config.keyboard_card", "config.left_opt_alt", "config.raw_mouse_desc", "config.raw_mouse_title", "config.right_opt_alt"]
         case .advanced: return ["config.add_override", "config.dll_overrides_card", "config.dll_overrides_footnote", "config.env_card", "config.env_footnote", "config.order_label", "config.remove_override", "winetricks.detail", "command.title", "command.detail"]
         case .diagnostics: return ["config.health_card", "config.health_ok", "config.health_copy_summary", "config.health_copied", "config.health_collect_logs", "config.health_open_last_log", "config.health_show_all", "config.health_show_less", "config.health_footnote", "config.health_recent_errors", "config.debug_card", "config.debug_footnote", "config.debug_logging_desc", "config.debug_logging_title", "config.hang_capture", "config.hang_card", "config.hang_desc", "config.hang_footnote", "config.hang_show", "config.streamline_log_desc", "config.streamline_log_title"]
         }
     }
 
-    /// Whether the search text is in its title or in one of its settings' texts.
-    func matches(_ search: String) -> Bool {
+    /// A nil list hides the category, including from search. Keep the runner's
+    /// program launcher and log tools without advertising Wine-only settings.
+    private func visibleKeys(for runner: RunnerSettings) -> [String]? {
+        if runner.showsWineSettings { return keys }
+        switch self {
+        case .general:
+            var visible = keys.filter {
+                $0.hasPrefix("profile.") || $0.hasPrefix("config.runtime_") ||
+                    (runner.showsLanguage && $0.hasPrefix("config.nonunicode_"))
+            }
+            if runner.showsRegistry {
+                visible += ["config.windows_card", "config.win_version_label", "config.build_number_label", "config.build_number_detail", "app.default"]
+            }
+            return visible
+        case .graphics:
+            var visible: [String] = []
+            if runner.showsRegistry {
+                visible += ["config.virtual_desktop_title", "config.virtual_desktop_desc", "config.width_label", "config.height_label"]
+            }
+            if runner.showsPipelineArchive || runner.showsMesaGraphics {
+                visible += ["shadercache.card", "app.default", "shadercache.show", "shadercache.inherit",
+                            "shadercache.limits", "shadercache.presets", "shadercache.unlimited", "shadercache.total",
+                            "shadercache.none", "shadercache.clear", "shadercache.running", "shadercache.footnote", "runtime_dl.refresh"]
+            }
+            if runner.showsPipelineArchive {
+                visible += ["config.pipeline_archive_title", "shadercache.archive_limit", "shadercache.kind.dxmtShaders",
+                            "shadercache.kind.dxmtPipelines", "shadercache.kind.dxmtRecipes", "shadercache.kind.metal"]
+                if runner.showsMesaGraphics { visible.append("shadercache.fex_backends") }
+            }
+            if !runner.fexGameFixKinds.isEmpty {
+                visible += ["config.game_fixes_title", "gamefix.choose_label", "app.default", "profile.off"]
+                if runner.showsLaunchPolicy { visible.append("profile.on") }
+            }
+            if runner.showsWineAhead { visible += ["config.start_wine_ahead_title", "config.fex_warm_desc"] }
+            if runner.showsGameMode { visible.append("config.game_mode_title") }
+            if runner.showsUnrealSettings { visible += ["config.skip_unreal_setup_title", "config.skip_unreal_setup_desc"] }
+            if runner.showsUnrealVideos { visible += ["config.unreal_engine_videos_title", "config.unreal_engine_videos_desc"] }
+            if let status = runner.fexD3D12StatusKey {
+                visible += ["config.d3d12_label", status, "config.retina_title", "config.retina_desc",
+                            "config.auto_dpi_title", "config.auto_dpi_desc_normal", "config.auto_dpi_desc_retina",
+                            "config.screen_dpi_label", "config.screen_dpi_detail", "config.render_size_title"]
+            }
+            if runner.showsSplitD3D9 { visible += ["config.d3d9_label", "config.fex_d3d9_desc"] }
+            if runner.showsMesaGraphics { visible += ["config.direct3d_label", "config.fex_mesa_desc", "shadercache.mesa_limit", "shadercache.kind.mesa"] }
+            if runner.showsNativeDisplayMode { visible += ["config.native_display_mode_title", "config.native_display_mode_desc"] }
+            if runner.showsRestoreGamma { visible += ["config.restore_gamma_title", "config.fex_gamma_desc"] }
+            if runner.showsFullScreenModes { visible += ["config.fullscreen_label", "config.fullscreen_detail"] }
+            if runner.showsRoundedWindows { visible += ["config.rounded_windows_title", "config.rounded_windows_desc"] }
+            if runner.showsMetalHUD { visible += ["config.metal_hud_title", "runner.fex.metal_hud_desc"] }
+            if runner.showsMetalFX { visible += ["config.metalfx_upscale_title", "runner.fex.metalfx_desc"] }
+            if runner.showsShaderOverlay {
+                visible += ["config.tune_compile_title", "runner.fex.tune_compile_desc", "shaderoverlay.card",
+                            "runner.fex.shader_overlay_desc", "shaderoverlay.show",
+                            "shaderoverlay.detail", "shaderoverlay.compact", "shaderoverlay.detailed"]
+            }
+            return visible.isEmpty ? nil : visible
+        case .performance:
+            guard runner.usesFEX else { return nil }
+            var visible = ["config.compact_records_title", "config.compact_records_desc", "config.fast_x87_title",
+                           "runner.fex.fast_x87_desc", "config.check_code_title", "config.check_code_desc",
+                           "config.single_blocks_title", "config.single_blocks_desc",
+                           "runner.fex.report_title", "runner.fex.report_start", "runner.fex.report_scope"]
+            if runner.showsZeroPages { visible += ["config.zero_pages_title", "config.zero_pages_desc"] }
+            if runner.showsAudioPeriod { visible.append("config.audio_period_title") }
+            if runner.showsSyncMode { visible += ["config.sync_label", "config.sync_detail"] }
+            return visible
+        case .advanced:
+            var visible = ["command.title", "command.fex_detail"]
+            if runner.showsFEXWinetricks { visible.append("winetricks.fex_detail") }
+            if runner.showsRegistry {
+                visible += ["config.dll_overrides_card", "config.dll_overrides_footnote", "config.add_override",
+                            "config.remove_override", "config.order_label"]
+            }
+            let suggestions = runner.prefixEnvironment.environmentSuggestions
+            if !suggestions.isEmpty {
+                visible += ["config.env_card", "editor.add_variable", "editor.remove_variable", "editor.known_variables",
+                            "config.env_name_placeholder", "config.env_value_placeholder"]
+                visible += suggestions.compactMap { KnownVariable.named($0)?.descriptionKey }
+            }
+            return visible
+        case .diagnostics:
+            guard runner.usesFEX else { return nil }
+            var visible = keys.filter { $0.hasPrefix("config.health_") }
+            visible += ["config.debug_card", "config.fex_debug_detail", "config.debug_logging_title", "config.hang_card",
+                        "config.fex_hang_desc", "config.fex_hang_footnote", "config.hang_show", "config.hang_capture"]
+            if runner.showsStreamlineLog { visible.append("config.streamline_log_title") }
+            return visible
+        case .appearance:
+            var visible: [String] = []
+            if runner.showsMacAppearance { visible.append("config.mac_appearance_title") }
+            if runner.showsNativeShell { visible += ["config.mac_shell_title", "config.mac_shell_desc"] }
+            if runner.showsLiveControls { visible += ["config.live_controls_title", "config.live_controls_desc"] }
+            if runner.drawsMacControls { visible.append("config.mac_appearance_desc") }
+            if runner.showsMacIcons { visible += ["config.mac_icons_title", "runner.fex.mac_icons_desc"] }
+            return visible.isEmpty ? nil : visible
+        case .folders:
+            return runner.showsFolders ? ["config.folders_card", "config.folder_keep_title", "config.folder_keep_desc"] : nil
+        case .input:
+            if runner.showsDualSense && runner.showsInput { return keys }
+            if runner.showsDualSense { return keys.filter { $0.hasPrefix("config.ds_") || $0.hasPrefix("config.dualsense_") } }
+            guard runner.showsInput else { return nil }
+            return ["config.keyboard_card", "config.left_opt_alt", "config.right_opt_alt", "config.raw_mouse_title", "config.raw_mouse_desc"]
+        }
+    }
+
+    func matches(_ search: String, runner: RunnerSettings = .standard) -> Bool {
+        guard let visibleKeys = visibleKeys(for: runner) else { return false }
         let needle = search.trimmingCharacters(in: .whitespaces)
         if needle.isEmpty || title.localizedCaseInsensitiveContains(needle) { return true }
-        return keys.contains { tr($0).localizedCaseInsensitiveContains(needle) }
+        if self == .performance && runner.usesFEX && runner.showsSyncMode,
+           SyncMode.allCases.contains(where: { runner.syncModeName($0).localizedCaseInsensitiveContains(needle) }) { return true }
+        if self == .advanced, runner.usesFEX,
+           runner.prefixEnvironment.environmentSuggestions.contains(where: { $0.localizedCaseInsensitiveContains(needle) }) { return true }
+        if self == .graphics && runner.fexGameFixKinds.contains(where: {
+            FEXLaunchControls.title($0).localizedCaseInsensitiveContains(needle)
+        }) { return true }
+        if self == .folders && runner.usesFEX {
+            let downloads = ProtectedMacFolder.downloads.displayName
+            if ["config.folder_keep_title", "config.folder_keep_desc"].contains(where: {
+                tr($0, downloads).localizedCaseInsensitiveContains(needle)
+            }) { return true }
+        }
+        if self == .graphics && runner.showsDisplay {
+            if ["DX12", "D3D12"].contains(where: { $0.localizedCaseInsensitiveContains(needle) }) { return true }
+            if runner.showsMetalHUD && "Metal HUD".localizedCaseInsensitiveContains(needle) { return true }
+        }
+        return visibleKeys.contains { tr($0).localizedCaseInsensitiveContains(needle) }
     }
 }
 
@@ -82,6 +204,7 @@ struct ConfigurationTab: View {
     @State private var showingWinetricks = false
     @State private var draft: PrefixSettings
     @State private var runtimeID: String?
+    private var presentation = RunnerPresentation()
     /// The profile the prefix uses once applied (`PrefixMetadata.profileID`).
     @State private var profileID: String?
     @State private var desktopEnabled: Bool
@@ -92,7 +215,8 @@ struct ConfigurationTab: View {
         self.prefix = prefix
         self.search = search
         _draft = State(initialValue: prefix.metadata.settings)
-        _runtimeID = State(initialValue: AppModel.shared.runtime(for: prefix)?.id ?? prefix.metadata.runtimeID)
+        let choices = AppModel.shared.runtimes.filter(PrefixRuntimePolicy(prefix.metadata).includes)
+        _runtimeID = State(initialValue: RunnerPresentation.configurationRuntimeID(prefix.metadata.runtimeID, in: choices))
         _profileID = State(initialValue: prefix.metadata.profileID)
         _desktopEnabled = State(initialValue: prefix.metadata.settings.virtualDesktop != nil)
         _desktopWidth = State(initialValue: prefix.metadata.settings.virtualDesktop?.width ?? 1920)
@@ -101,6 +225,7 @@ struct ConfigurationTab: View {
 
     /// The draft with the virtual desktop fields folded in.
     private var edited: PrefixSettings {
+        guard runner.showsRegistry else { return draft }
         var settings = draft
         settings.virtualDesktop = desktopEnabled ? VirtualDesktop(width: desktopWidth, height: desktopHeight) : nil
         return settings
@@ -109,14 +234,16 @@ struct ConfigurationTab: View {
     private var hasChanges: Bool {
         edited != prefix.metadata.settings || runtimeID != startingRuntimeID
             || profileID != prefix.metadata.profileID
-            || (selectedRuntime?.isRunner != true && prefix.metadata.settings != prefix.metadata.appliedSettings)
+            || prefix.metadata.hasUnappliedWineSettings(onRunner: runtimePolicy.isFEX || model.isOnRunner(prefix))
     }
 
-    private var selectedRuntime: WineRuntime? { model.runtimes.first { $0.id == runtimeID } }
+    private var runtimePolicy: PrefixRuntimePolicy { PrefixRuntimePolicy(prefix.metadata) }
+    private var runtimeChoices: [WineRuntime] { model.runtimes.filter(runtimePolicy.includes) }
+    private var selectedRuntime: WineRuntime? { model.runtimes.first { $0.id == runtimeID && runtimePolicy.includes($0) } }
 
-    /// The runtime the prefix starts with now: its own, or the built-in one when its own is gone.
-    /// The picker starts there, and only choosing another one is a change to apply.
-    private var startingRuntimeID: String? { model.runtime(for: prefix)?.id ?? prefix.metadata.runtimeID }
+    private var startingRuntimeID: String? {
+        RunnerPresentation.configurationRuntimeID(prefix.metadata.runtimeID, in: runtimeChoices)
+    }
 
     /// Whether the chosen runtime is without a FineWine feature: its settings are greyed out,
     /// as nothing in that runtime would act on them.
@@ -129,10 +256,32 @@ struct ConfigurationTab: View {
         return l10n.tr("config.runtime_limited", runtime.name)
     }
 
-    private var categories: [ConfigCategory] { ConfigCategory.allCases.filter { $0.matches(search) } }
+    private var runner: RunnerSettings {
+        guard runtimePolicy.allows(runtimeID, in: model.runtimes) else { return .unconfirmedFEX }
+        return presentation.settings(for: selectedRuntime, selectedID: runtimeID)
+    }
+    private var canApplyRuntime: Bool {
+        runner != .unconfirmedFEX
+    }
+
+    private func targetBinding(for runtime: WineRuntime) -> Binding<String?> {
+        // Only creation may choose the FEX target. Opening settings must not repair a missing
+        // target, or let a completed query for a previous runner write into this prefix.
+        if runtimePolicy.isFEX { return .constant(prefix.metadata.runnerTarget) }
+        return Binding(get: { (model.prefix(prefix.id) ?? prefix).metadata.runnerTarget }, set: { target in
+            guard let current = model.prefix(prefix.id), current.metadata.runtimeID == runtime.id else { return }
+            model.setRunnerTarget(target, for: current)
+        })
+    }
+
+    private var fex: Bool { runner.usesFEX }
+    private var categories: [ConfigCategory] {
+        let mode = runner
+        return ConfigCategory.allCases.filter { $0.matches(search, runner: mode) }
+    }
 
     var body: some View {
-        let problems = edited.validationProblems()
+        let problems = runner.validationProblems(for: edited)
         let categories = categories
         HStack(spacing: 0) {
             List(selection: Binding(get: { category }, set: { if let chosen = $0 { category = chosen } })) {
@@ -150,20 +299,24 @@ struct ConfigurationTab: View {
             .frame(width: 210)
             Divider()
             ScrollView {
-                if categories.isEmpty {
-                    NoSearchResults(search: search)
-                } else {
-                    settings(problems: problems)
+                if let first = categories.first {
+                    settings(category: categories.contains(category) ? category : first, problems: problems)
                         .padding(20)
                         // room under the last setting for the floating buttons
                         .padding(.bottom, hasChanges ? 56 : 0)
                         .frame(maxWidth: 720)
                         .frame(maxWidth: .infinity)
+                } else {
+                    NoSearchResults(search: search)
                 }
             }
         }
-        // The search moves to the first category with a match when the shown one has none.
-        .onChange(of: search) {
+        .task(id: runtimeID) { await presentation.observe(runtimeID, in: model) }
+        .onChange(of: prefix.metadata.runtimeID) { old, new in
+            if old == RuntimeStore.fexRunnerID || new == RuntimeStore.fexRunnerID { runtimeID = startingRuntimeID }
+        }
+        // A new hello can change which settings match an existing search.
+        .onChange(of: categories, initial: true) {
             if !categories.contains(category), let first = categories.first { category = first }
         }
         // The settings can be stored from elsewhere while this is open. The draft follows, or it
@@ -184,7 +337,13 @@ struct ConfigurationTab: View {
         // Also when the profile has what is stored already: what was only edited here goes.
         .onChange(of: model.usedProfile) { _, used in
             guard let used, used.prefixID == prefix.id else { return }
-            load(used.profile.settings)
+            var settings = used.profile.settings
+            // A profile can equal the saved settings after AppModel preserves folder consent.
+            // In that case there will be no subsequent metadata change to correct the draft.
+            if runtimeID == RuntimeStore.fexRunnerID || prefix.metadata.runtimeID == RuntimeStore.fexRunnerID {
+                settings.preserveFEXFolders(from: prefix.metadata.settings)
+            }
+            load(settings)
             profileID = used.profile.id
         }
         .onChange(of: edited, initial: true) { _, settings in model.drafts[prefix.id] = settings }
@@ -199,13 +358,16 @@ struct ConfigurationTab: View {
                         .fwButton()
                         .disabled(edited == prefix.metadata.settings && runtimeID == startingRuntimeID && profileID == prefix.metadata.profileID)
                     Button {
-                        Task { await model.apply(edited, runtimeID: runtimeID, profileID: profileID, to: prefix) }
+                        Task {
+                            await model.apply(edited, runtimeID: runtimeID, profileID: profileID, to: prefix,
+                                              explicitFEXFolders: runner.usesFEX && runner.showsFolders)
+                        }
                     } label: {
                         Label(l10n.tr("app.apply"), systemImage: "checkmark")
                     }
                     .fwProminentButton()
                     .keyboardShortcut("s", modifiers: .command)
-                    .disabled(!problems.isEmpty)
+                    .disabled(!canApplyRuntime || !problems.isEmpty)
                     .help(problems.first ?? l10n.tr("config.changes_pending"))
                 }
                 .controlSize(.large)
@@ -238,8 +400,19 @@ struct ConfigurationTab: View {
     /// The profile the draft follows, and whether the draft still matches it.
     private var currentProfile: SettingsProfile? { model.profiles.first { $0.id == profileID } }
 
+    private func profileMatches(_ profile: SettingsProfile) -> Bool {
+        runtimePolicy.isFEX ? FEXProfileApplication.matches(profile, draft: edited) : profile.settings == edited
+    }
+
+    private func profileSettings(updating profile: SettingsProfile? = nil) -> PrefixSettings {
+        runtimePolicy.isFEX ? FEXProfileApplication.portableSettings(edited, updating: profile) : edited
+    }
+
     private var profileCard: some View {
-        Card(title: l10n.tr("profile.card"), symbol: "square.stack.3d.up",
+        // A profile stores the full draft. Validate the portable settings as well
+        // as the currently negotiated runner controls before saving or updating.
+        let canSave = edited.validationProblems().isEmpty && (!runner.usesFEX || runner.validationProblems(for: edited).isEmpty)
+        return Card(title: l10n.tr("profile.card"), symbol: "square.stack.3d.up",
              footnote: l10n.tr("profile.card_footnote")) {
             Row(label: l10n.tr("profile.label"), detail: profileDetail) {
                 Menu {
@@ -256,12 +429,12 @@ struct ConfigurationTab: View {
                     }
                     Divider()
                     Button(l10n.tr("profile.save_new")) {
-                        if let saved = model.saveProfile(edited, suggestedName: prefix.name) { profileID = saved.id }
+                        if let saved = model.saveProfile(profileSettings(), suggestedName: prefix.name) { profileID = saved.id }
                     }
-                    .disabled(!edited.validationProblems().isEmpty)
+                    .disabled(!canSave)
                     if let current = currentProfile {
-                        Button(l10n.tr("profile.update", current.name)) { model.updateProfile(current, with: edited) }
-                            .disabled(current.settings == edited || !edited.validationProblems().isEmpty)
+                        Button(l10n.tr("profile.update", current.name)) { model.updateProfile(current, with: profileSettings(updating: current)) }
+                            .disabled(profileMatches(current) || !canSave)
                         Button(l10n.tr("profile.detach", current.name)) { profileID = nil }
                     }
                     Divider()
@@ -288,24 +461,21 @@ struct ConfigurationTab: View {
 
     private var profileDetail: String {
         guard let current = currentProfile else { return l10n.tr("profile.none_in_prefix") }
-        return current.settings == edited ? l10n.tr("profile.matches") : l10n.tr("profile.differs")
+        return profileMatches(current) ? l10n.tr("profile.matches") : l10n.tr("profile.differs")
     }
 
-    private func settings(problems: [String]) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            applyBar(problems: problems)
+    @ViewBuilder private var generalCards: some View {
+        profileCard
 
-            if category == .general {
-            profileCard
+        if runner.showsWineSettings, let note = limitedRuntimeNote {
+            Label(note, systemImage: "info.circle")
+                .font(.callout).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .glassCard(padding: 14)
+        }
 
-            if let note = limitedRuntimeNote {
-                Label(note, systemImage: "info.circle")
-                    .font(.callout).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .glassCard(padding: 14)
-            }
-
-            Card(title: l10n.tr("config.windows_card"), symbol: "macwindow") {
+        Card(title: l10n.tr("config.windows_card"), symbol: "macwindow") {
+            if runner.showsRegistry {
                 Row(label: l10n.tr("config.win_version_label")) {
                     Picker(l10n.tr("config.win_version_label"), selection: $draft.windowsVersion) {
                         ForEach(WindowsVersion.allCases, id: \.self) { Text($0.displayName).tag($0) }
@@ -319,6 +489,8 @@ struct ConfigurationTab: View {
                         .frame(width: 110)
                 }
                 Divider()
+            }
+            if runner.showsLanguage {
                 Row(label: l10n.tr("config.nonunicode_label"), detail: l10n.tr("config.nonunicode_detail")) {
                     Picker(l10n.tr("config.nonunicode_label"), selection: $draft.nonUnicodeLanguage) {
                         ForEach(NonUnicodeLanguage.allCases, id: \.self) { Text($0.displayName).tag($0) }
@@ -326,116 +498,138 @@ struct ConfigurationTab: View {
                     .labelsHidden().fixedSize()
                 }
                 Divider()
-                Row(label: l10n.tr("config.runtime_label")) {
-                    Picker(l10n.tr("config.runtime_label"), selection: $runtimeID) {
-                        if selectedRuntime == nil { Text(l10n.tr("app.none")).tag(String?.none) }
-                        ForEach(model.runtimes) { Text($0.name).tag(Optional($0.id)) }
+            }
+            Row(label: l10n.tr("config.runtime_label")) {
+                RuntimePicker(label: l10n.tr("config.runtime_label"), choices: runtimeChoices, selection: $runtimeID)
+                .labelsHidden().fixedSize()
+                .disabled(runtimeChoices.count == 1 && selectedRuntime != nil)
+            }
+            // The runner target is stored immediately, independently of the draft.
+            if let runtime = selectedRuntime, runtime.requiresTargetPicker, runtimeID == startingRuntimeID, canApplyRuntime {
+                Divider()
+                RunnerTargetPicker(runtime: runtime, selection: targetBinding(for: runtime))
+                Divider()
+                let addPrograms = l10n.tr("runner.programs_button")
+                Row(label: addPrograms) {
+                    Button(addPrograms) {
+                        model.runnerProgramsRequest = RunnerProgramsRequest(id: prefix.id)
                     }
-                    .labelsHidden().fixedSize()
-                }
-                // A prefix on a runner: the VM its programs run in, stored at once.
-                if let runtime = selectedRuntime, runtime.isRunner, runtimeID == startingRuntimeID {
-                    Divider()
-                    RunnerTargetPicker(runtime: runtime, selection: Binding(
-                        get: { (model.prefix(prefix.id) ?? prefix).metadata.runnerTarget },
-                        set: { model.setRunnerTarget($0, for: model.prefix(prefix.id) ?? prefix) }))
-                    Divider()
-                    Row(label: l10n.tr("runner.programs_button")) {
-                        Button(l10n.tr("runner.programs_button")) {
-                            model.runnerProgramsRequest = RunnerProgramsRequest(id: prefix.id)
-                        }
-                        .fwButton()
-                    }
-                }
-                // "Don't ask again" at a program's start, undone here.
-                if (model.prefix(prefix.id) ?? prefix).metadata.neverAskToUpgradeRuntime {
-                    Row(label: l10n.tr("config.runtime_upgrade_off_label"), detail: l10n.tr("config.runtime_upgrade_off_detail")) {
-                        Button(l10n.tr("config.runtime_upgrade_ask_again")) {
-                            model.setAsksToUpgradeRuntime(true, for: model.prefix(prefix.id) ?? prefix)
-                        }
-                        .fwButton()
-                    }
+                    .fwButton()
                 }
             }
+            // "Don't ask again" at a program's start, undone here.
+            if (model.prefix(prefix.id) ?? prefix).metadata.neverAskToUpgradeRuntime {
+                Row(label: l10n.tr("config.runtime_upgrade_off_label"), detail: l10n.tr("config.runtime_upgrade_off_detail")) {
+                    Button(l10n.tr("config.runtime_upgrade_ask_again")) {
+                        model.setAsksToUpgradeRuntime(true, for: model.prefix(prefix.id) ?? prefix)
+                    }
+                    .fwButton()
+                }
             }
+        }
+    }
 
-            if category == .graphics {
-            Card(title: l10n.tr("config.graphics_card"), symbol: "display", footnote: graphicsNote) {
-                Row(label: l10n.tr("config.direct3d_label"), detail: GraphicsBackend.scopeNote) {
-                    Picker(l10n.tr("config.direct3d_label"), selection: $draft.graphicsBackend) {
-                        ForEach(GraphicsBackend.allCases, id: \.self) { backend in
+    /// FEX exposes just the primary screen. Fixed rendering affects the pixel
+    /// dimensions, not the backing scale used by automatic DPI.
+    @ViewBuilder private var displayControls: some View {
+        let screen = fex ? NSScreen.screens.first : NSScreen.main
+        let displayScale = fex ? (screen?.backingScaleFactor ?? 1) : model.currentAppearance.displayScale
+        let canSetRenderSize = runner.allowsRenderSize(for: draft, supportsUpscaling: !lacks(.upscaling))
+        Toggle(isOn: $draft.retinaMode) {
+            Text(l10n.tr("config.retina_title"))
+            Text(fex ? l10n.tr("config.retina_desc") : retinaDescription())
+        }
+        Divider()
+        if runner.showsMetalFX {
+            Toggle(isOn: $draft.metalFXUpscaling) {
+                Text(l10n.tr("config.metalfx_upscale_title"))
+                Text(l10n.tr(fex ? "runner.fex.metalfx_desc" : "config.metalfx_upscale_desc"))
+            }
+            .disabled(runner.showsWineSettings && lacks(.upscaling))
+            if runner.showsWineSettings,
+               let cmp = retinaMetalFXIdleComparison(retinaMode: draft.retinaMode,
+                                                      metalFXUpscaling: draft.metalFXUpscaling,
+                                                      supportsUpscaling: !lacks(.upscaling)) {
+                HStack(alignment: .center, spacing: 10) {
+                    Image(systemName: "sparkles")
+                        .foregroundStyle(.tint)
+                        .accessibilityHidden(true)
+                    Text(l10n.tr("config.retina_metalfx_hint",
+                                 cmp.fullWidth, cmp.fullHeight, cmp.pixelMultiplier,
+                                 cmp.logicalWidth, cmp.logicalHeight))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Button(l10n.tr("config.retina_metalfx_action")) {
+                        draft.retinaMode = false
+                    }
+                    .controlSize(.small)
+                }
+                .padding(10)
+                .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            }
+            Divider()
+        }
+        Toggle(isOn: $draft.renderSizeEnabled) {
+            Text(l10n.tr("config.render_size_title"))
+            if !fex { Text(l10n.tr("config.render_size_desc")) }
+        }
+        .disabled(!canSetRenderSize)
+        if canSetRenderSize, let percent = runner.renderScale(for: draft) {
+            HStack(spacing: 12) {
+                Slider(value: Binding(get: { Double(draft.renderScale) },
+                                      set: { draft.renderScale = Int(($0 / 5).rounded()) * 5 }),
+                       in: Double(PrefixSettings.renderScaleRange.lowerBound)...Double(PrefixSettings.renderScaleRange.upperBound),
+                       step: 5)
+                    .accessibilityLabel(l10n.tr("config.render_size_title"))
+                Text(renderSizeLabel(percent, screen: screen, runner: runner, retina: draft.retinaMode, mode: draft.fullScreenMode))
+                    .font(.callout.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 190, alignment: .trailing)
+            }
+        }
+        Divider()
+        Toggle(isOn: $draft.automaticDPI) {
+            Text(l10n.tr("config.auto_dpi_title"))
+            if !fex || draft.automaticDPI {
+                Text(draft.retinaMode
+                     ? l10n.tr("config.auto_dpi_desc_retina", "\(draft.effectiveDPI(displayScale: displayScale))")
+                     : l10n.tr("config.auto_dpi_desc_normal"))
+            }
+        }
+        if !draft.automaticDPI {
+            Row(label: l10n.tr("config.screen_dpi_label"), detail: l10n.tr("config.screen_dpi_detail")) {
+                Stepper(value: $draft.dpi, in: PrefixSettings.dpiRange, step: 12) {
+                    Text("\(draft.dpi)").monospacedDigit()
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var graphicsCards: some View {
+        Card(title: l10n.tr("config.graphics_card"), symbol: "display", footnote: runner.showsWineSettings ? graphicsNote : nil) {
+            if let status = runner.fexD3D12StatusKey, !runner.usesMesa(for: draft) {
+                Row(label: l10n.tr("config.d3d12_label")) {
+                    Text(l10n.tr(status)).foregroundStyle(.secondary)
+                }
+                Divider()
+            }
+            if runner.showsWineSettings || runner.showsMesaGraphics {
+                Row(label: l10n.tr("config.direct3d_label"), detail: fex ? l10n.tr("config.fex_mesa_desc") : GraphicsBackend.scopeNote) {
+                    Picker(l10n.tr("config.direct3d_label"), selection: runner.graphicsBinding($draft)) {
+                        ForEach(fex ? DarwinFEXGraphics.supportedBackends : GraphicsBackend.allCases, id: \.self) { backend in
                             Text(backend.displayName).tag(backend)
-                                .disabled(selectedRuntime.map { !$0.offersGraphicsBackend(backend) } ?? false)
+                                .disabled(!runner.offers(backend, runtime: selectedRuntime))
                         }
                     }
                     .labelsHidden().fixedSize()
                 }
                 Divider()
-                Toggle(isOn: $draft.retinaMode) {
-                    Text(l10n.tr("config.retina_title"))
-                    Text(retinaDescription())
-                }
-                Divider()
-                Toggle(isOn: $draft.metalFXUpscaling) {
-                    Text(l10n.tr("config.metalfx_upscale_title"))
-                    Text(l10n.tr("config.metalfx_upscale_desc"))
-                }
-                .disabled(lacks(.upscaling))
-                if let cmp = retinaMetalFXIdleComparison(retinaMode: draft.retinaMode,
-                                                         metalFXUpscaling: draft.metalFXUpscaling,
-                                                         supportsUpscaling: !lacks(.upscaling)) {
-                    HStack(alignment: .center, spacing: 10) {
-                        Image(systemName: "sparkles")
-                            .foregroundStyle(.tint)
-                            .accessibilityHidden(true)
-                        Text(l10n.tr("config.retina_metalfx_hint",
-                                     cmp.fullWidth, cmp.fullHeight, cmp.pixelMultiplier,
-                                     cmp.logicalWidth, cmp.logicalHeight))
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 8)
-                        Button(l10n.tr("config.retina_metalfx_action")) {
-                            draft.retinaMode = false
-                        }
-                        .controlSize(.small)
-                    }
-                    .padding(10)
-                    .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-                }
-                Divider()
-                Toggle(isOn: $draft.renderSizeEnabled) {
-                    Text(l10n.tr("config.render_size_title"))
-                    Text(l10n.tr("config.render_size_desc"))
-                }
-                .disabled(draft.metalFXUpscaling || lacks(.upscaling))
-                if !draft.metalFXUpscaling && draft.renderSizeEnabled {
-                    HStack(spacing: 12) {
-                        Slider(value: Binding(get: { Double(draft.renderScale) },
-                                              set: { draft.renderScale = Int(($0 / 5).rounded()) * 5 }),
-                               in: Double(PrefixSettings.renderScaleRange.lowerBound)...Double(PrefixSettings.renderScaleRange.upperBound),
-                               step: 5)
-                        Text(renderSizeLabel(draft.renderScale))
-                            .font(.callout.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .frame(minWidth: 190, alignment: .trailing)
-                    }
-                }
-                Divider()
-                Toggle(isOn: $draft.automaticDPI) {
-                    Text(l10n.tr("config.auto_dpi_title"))
-                    Text(draft.retinaMode
-                         ? l10n.tr("config.auto_dpi_desc_retina", "\(draft.effectiveDPI(displayScale: model.currentAppearance.displayScale))")
-                         : l10n.tr("config.auto_dpi_desc_normal"))
-                }
-                if !draft.automaticDPI {
-                    Row(label: l10n.tr("config.screen_dpi_label"), detail: l10n.tr("config.screen_dpi_detail")) {
-                        Stepper(value: $draft.dpi, in: 72...480, step: 12) {
-                            Text("\(draft.dpi)").monospacedDigit()
-                        }
-                    }
-                }
-                Divider()
+            }
+            if runner.showsDisplay { displayControls }
+            if runner.showsRegistry {
+                if runner.showsDisplay { Divider() }
                 Toggle(isOn: $desktopEnabled) {
                     Text(l10n.tr("config.virtual_desktop_title"))
                     Text(l10n.tr("config.virtual_desktop_desc"))
@@ -449,6 +643,8 @@ struct ConfigurationTab: View {
                             .textFieldStyle(.roundedBorder).frame(width: 80)
                     }
                 }
+            }
+            if runner.showsWineSettings {
                 Divider()
                 Toggle(isOn: $draft.dlssThroughMetalFX) {
                     Text(l10n.tr("config.dlss_metalfx_title"))
@@ -467,15 +663,29 @@ struct ConfigurationTab: View {
                     Text(l10n.tr("config.trust_finewine_nvngx_desc"))
                 }
                 .disabled(lacks(.dlss) || lacks(.trustFineWineNVNGX))
-                Row(label: l10n.tr("config.d3d9_label"), detail: draft.direct3D9Backend.summary) {
-                    Picker(l10n.tr("config.d3d9_label"), selection: $draft.direct3D9Backend) {
-                        ForEach(Direct3D9Backend.allCases, id: \.self) { backend in
-                            Text(backend.displayName).tag(backend)
-                                .disabled(selectedRuntime.map { !$0.offers(backend) } ?? false)
+            }
+            if runner.showsWineSettings || (runner.showsSplitD3D9 && DarwinFEXGraphics.canSplitD3D9(draft)) {
+                if fex { Divider() }
+                Row(label: l10n.tr("config.d3d9_label"), detail: fex ? l10n.tr("config.fex_d3d9_desc") : draft.direct3D9Backend.summary) {
+                    Picker(l10n.tr("config.d3d9_label"), selection: runner.d3d9Binding($draft)) {
+                        if fex {
+                            Text(l10n.tr("app.default")).tag(Direct3D9Backend?.none)
+                            Text(Direct3D9Backend.wined3d.displayName).tag(Direct3D9Backend?.some(.wined3d))
+                            if let saved = draft.fexD3D9Selection, saved != .wined3d {
+                                Text(l10n.tr("runner.target_unavailable", l10n.tr("app.default"), saved.displayName))
+                                    .tag(Optional(saved)).disabled(true)
+                            }
+                        } else {
+                            ForEach(Direct3D9Backend.allCases, id: \.self) { backend in
+                                Text(backend.displayName).tag(Optional(backend))
+                                    .disabled(selectedRuntime.map { !$0.offers(backend) } ?? false)
+                            }
                         }
                     }
                     .labelsHidden().fixedSize()
                 }
+            }
+            if runner.showsWineSettings {
                 Row(label: l10n.tr("config.vulkan_driver_label"),
                     detail: l10n.tr("config.vulkan_driver_detail") + " " + draft.vulkanDriver.summary) {
                     Picker(l10n.tr("config.vulkan_driver_label"), selection: $draft.vulkanDriver) {
@@ -497,53 +707,80 @@ struct ConfigurationTab: View {
                     .labelsHidden().fixedSize()
                 }
                 if let problem = vkd3dProtonProblem { settingNote(problem) }
+            }
+            if runner.showsPipelineArchive {
+                if fex && (runner.showsDisplay || runner.showsRegistry) { Divider() }
                 Toggle(isOn: $draft.metalPipelineArchive) {
                     Text(l10n.tr("config.pipeline_archive_title"))
-                    Text(l10n.tr("config.pipeline_archive_desc"))
+                    if runner.showsWineSettings { Text(l10n.tr("config.pipeline_archive_desc")) }
                 }
+            }
+            if runner.showsShaderOverlay {
+                if fex { Divider() }
                 Toggle(isOn: $draft.tuneShaderCompilation) {
                     Text(l10n.tr("config.tune_compile_title"))
-                    Text(l10n.tr("config.tune_compile_desc", "\(HostMachine.performanceCores)"))
+                    Text(fex ? l10n.tr("runner.fex.tune_compile_desc")
+                             : l10n.tr("config.tune_compile_desc", "\(HostMachine.performanceCores)"))
                 }
+            }
+            if runner.showsUnrealSettings {
                 Toggle(isOn: $draft.skipUnrealShaderSetup) {
                     Text(l10n.tr("config.skip_unreal_setup_title"))
                     Text(l10n.tr("config.skip_unreal_setup_desc"))
                 }
+            }
+            if runner.showsUnrealVideos {
                 Toggle(isOn: $draft.unrealEngineVideos) {
                     Text(l10n.tr("config.unreal_engine_videos_title"))
                     Text(l10n.tr("config.unreal_engine_videos_desc"))
                 }
+            }
+            if runner.showsFullScreenModes {
+                if fex { Divider() }
                 Row(label: l10n.tr("config.fullscreen_label"), detail: l10n.tr("config.fullscreen_detail")) {
                     Picker(l10n.tr("config.fullscreen_label"), selection: $draft.fullScreenMode) {
                         ForEach(FullScreenMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
                     }
                     .labelsHidden().fixedSize()
                 }
-                .disabled(lacks(.fullScreenModes))
+                .disabled(runner.showsWineSettings && lacks(.fullScreenModes))
+            }
+            if runner.showsNativeDisplayMode {
                 Toggle(isOn: $draft.nativeDisplayMode) {
                     Text(l10n.tr("config.native_display_mode_title"))
                     Text(l10n.tr("config.native_display_mode_desc"))
                 }
-                .disabled(lacks(.nativeDisplayMode))
+                .disabled(fex ? draft.retinaMode : lacks(.nativeDisplayMode))
+            }
+            if runner.showsRoundedWindows {
+                if fex { Divider() }
                 Toggle(isOn: $draft.roundedWindows) {
                     Text(l10n.tr("config.rounded_windows_title"))
                     Text(l10n.tr("config.rounded_windows_desc"))
                 }
-                .disabled(lacks(.roundedWindows))
+                .disabled(runner.showsWineSettings && lacks(.roundedWindows))
+            }
+            if runner.showsRestoreGamma {
                 Toggle(isOn: $draft.restoreGamma) {
                     Text(l10n.tr("config.restore_gamma_title"))
-                    Text(l10n.tr("config.restore_gamma_desc"))
+                    Text(l10n.tr(fex ? "config.fex_gamma_desc" : "config.restore_gamma_desc"))
                 }
-                .disabled(lacks(.restoreGamma))
+                .disabled(!fex && lacks(.restoreGamma))
+            }
+            if runner.showsGameMode {
                 Toggle(isOn: $draft.gameMode) {
                     Text(l10n.tr("config.game_mode_title"))
-                    Text(l10n.tr("config.game_mode_desc"))
+                    if runner.showsWineSettings { Text(l10n.tr("config.game_mode_desc")) }
                 }
-                .disabled(lacks(.gameMode))
+                .disabled(runner.showsWineSettings && lacks(.gameMode))
+            }
+            if runner.showsWineAhead {
                 Toggle(isOn: $draft.startWineAhead) {
                     Text(l10n.tr("config.start_wine_ahead_title"))
-                    Text(l10n.tr("config.start_wine_ahead_desc"))
+                    Text(l10n.tr(fex ? "config.fex_warm_desc" : "config.start_wine_ahead_desc"))
                 }
+            }
+            if runner.showsWineSettings {
                 Toggle(isOn: $draft.steamForHoYoverse) {
                     Text(l10n.tr("config.hoyoverse_steam_title"))
                     Text(l10n.tr("config.hoyoverse_steam_desc"))
@@ -554,11 +791,19 @@ struct ConfigurationTab: View {
                     Text(l10n.tr("config.star_rail_desc"))
                 }
                 .disabled(lacks(.starRailWorkarounds))
+            }
+            if runner.showsWineSettings || !runner.fexGameFixKinds.isEmpty {
+                if fex && (runner.showsDisplay || runner.showsRegistry || runner.showsPipelineArchive) { Divider() }
                 Toggle(isOn: $draft.gameFixes) {
                     Text(l10n.tr("config.game_fixes_title"))
-                    Text(l10n.tr("config.game_fixes_desc"))
+                    if runner.showsWineSettings { Text(l10n.tr("config.game_fixes_desc")) }
                 }
-                .disabled(lacks(.compatSwitches))
+                .disabled(runner.showsWineSettings && lacks(.compatSwitches))
+                if fex {
+                    fexGameFixControls.disabled(!draft.gameFixes)
+                }
+            }
+            if runner.showsWineSettings {
                 Row(label: l10n.tr("gamefix.choose_label"), detail: l10n.tr("gamefix.choose_detail")) {
                     GameFixesButton(prefix: prefix)
                 }
@@ -574,195 +819,290 @@ struct ConfigurationTab: View {
                     Text(l10n.tr("config.ace_callbacks_desc"))
                 }
                 .disabled(lacks(.aceCallbacks))
+            }
+            if runner.showsMetalHUD {
                 Divider()
                 Toggle(isOn: $draft.metalHUD) {
                     Text(l10n.tr("config.metal_hud_title"))
-                    Text(l10n.tr("config.metal_hud_desc"))
+                    Text(fex ? l10n.tr("runner.fex.metal_hud_desc") : l10n.tr("config.metal_hud_desc"))
                 }
-                .disabled(lacks(.metalHUD))
+                .disabled(runner.showsWineSettings && lacks(.metalHUD))
             }
+        }
 
-            ShaderOverlayCard(showsScope: true)
-
-            ShaderCacheCard(prefix: prefix, settings: $draft, runtime: selectedRuntime)
+        if runner.showsShaderOverlay {
+            ShaderOverlayCard(showsScope: true, fex: fex)
+        }
+        if runner.showsPipelineArchive || runner.showsMesaGraphics {
+            ShaderCacheCard(prefix: prefix, settings: $draft, runtime: selectedRuntime, runner: runner)
                 .id(prefix.id)
-            }
+        }
+    }
 
-            if category == .performance {
-            PerformanceReportingCard(prefix: prefix, settings: edited)
-
-            Card(title: l10n.tr("config.perf_card"), symbol: "speedometer", footnote: syncNote) {
-                Row(label: l10n.tr("config.sync_label"), detail: l10n.tr("config.sync_detail")) {
-                    Picker(l10n.tr("config.sync_label"), selection: $draft.syncMode) {
-                        ForEach(SyncMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
+    /// Unlike the local Wine panel, the runner's fixes are projected at launch, not
+    /// discovered by scanning a local game directory. Keep edits in the settings draft.
+    private var fexGameFixControls: some View {
+        DisclosureGroup(l10n.tr("gamefix.choose_label")) {
+            ForEach(runner.fexGameFixKinds, id: \.self) { kind in
+                let label = FEXLaunchControls.title(kind)
+                Row(label: label) {
+                    Picker(label, selection: FEXLaunchControls.choice(kind, in: $draft.gameFixChanges)) {
+                        Text(l10n.tr("app.default")).tag(FEXLaunchControls.Choice.automatic)
+                        if FEXLaunchControls.switches.contains(kind) {
+                            Text(l10n.tr("profile.on")).tag(FEXLaunchControls.Choice.enabled)
+                        }
+                        Text(l10n.tr("profile.off")).tag(FEXLaunchControls.Choice.disabled)
+                        if kind == .processorLimit {
+                            ForEach(GameFixKind.processorLimits, id: \.self) { count in
+                                Text("\(count)").tag(FEXLaunchControls.Choice.processors(count))
+                            }
+                        }
                     }
                     .labelsHidden().fixedSize()
                 }
-                .disabled(lacks(.msync))
-                Divider()
-                Toggle(isOn: $draft.hideHypervisor) {
-                    Text(l10n.tr("config.hide_hypervisor_title"))
-                    Text(l10n.tr("config.hide_hypervisor_desc"))
+            }
+        }
+    }
+
+    private var macIconStyleToggle: some View {
+        Toggle(isOn: $draft.macStyleIcons) {
+            Text(l10n.tr("config.mac_icons_title"))
+            Text(l10n.tr(fex ? "runner.fex.mac_icons_desc" : "config.mac_icons_desc"))
+        }
+    }
+
+    private var macSystemFontToggle: some View {
+        Toggle(isOn: $draft.macSystemFont) {
+            Text(l10n.tr("config.mac_font_title"))
+            Text(l10n.tr("config.mac_font_desc"))
+        }
+    }
+
+    private var macProgressToggle: some View {
+        Toggle(isOn: $draft.macProgressPanels) {
+            Text(l10n.tr("config.mac_progress_title"))
+            Text(l10n.tr("config.mac_progress_desc"))
+        }
+    }
+
+    @ViewBuilder private var macMenuToggles: some View {
+        Toggle(isOn: $draft.macMenus) {
+            Text(l10n.tr("config.mac_menus_title"))
+            Text(l10n.tr("config.mac_menus_desc"))
+        }
+        Toggle(isOn: $draft.macMenuBar) {
+            Text(l10n.tr("config.mac_menu_bar_title"))
+            Text(l10n.tr("config.mac_menu_bar_desc"))
+        }
+        .disabled(!draft.macMenus)
+    }
+
+    private func settings(category: ConfigCategory, problems: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            applyBar(problems: problems)
+
+            if category == .general { generalCards }
+            if category == .graphics { graphicsCards }
+
+            if category == .performance {
+            if runner.showsWineSettings { PerformanceReportingCard(prefix: prefix, settings: edited) }
+            else if fex { FEXPerformanceReportingCard(prefix: prefix) }
+
+            Card(title: l10n.tr("config.perf_card"), symbol: "speedometer", footnote: fex ? nil : syncNote) {
+                if runner.showsSyncMode {
+                    Row(label: l10n.tr("config.sync_label"), detail: l10n.tr("config.sync_detail")) {
+                        Picker(l10n.tr("config.sync_label"), selection: $draft.syncMode) {
+                            ForEach(SyncMode.allCases, id: \.self) { Text(runner.syncModeName($0)).tag($0) }
+                        }
+                        .labelsHidden().fixedSize()
+                    }
+                    .disabled(runner.showsWineSettings && lacks(.msync))
+                    Divider()
                 }
-                .disabled(lacks(.emulator))
-                Divider()
-                Toggle(isOn: $draft.zeroPages) {
-                    Text(l10n.tr("config.zero_pages_title"))
-                    Text(l10n.tr("config.zero_pages_desc"))
+                if runner.showsWineSettings {
+                    Toggle(isOn: $draft.hideHypervisor) {
+                        Text(l10n.tr("config.hide_hypervisor_title"))
+                        Text(l10n.tr("config.hide_hypervisor_desc"))
+                    }
+                    .disabled(lacks(.emulator))
+                    Divider()
                 }
-                .disabled(lacks(.zeroPages))
-                Divider()
-                Toggle(isOn: $draft.compactBlockRecords) {
-                    Text(l10n.tr("config.compact_records_title"))
-                    Text(l10n.tr("config.compact_records_desc"))
+                if runner.showsZeroPages {
+                    Toggle(isOn: $draft.zeroPages) {
+                        Text(l10n.tr("config.zero_pages_title"))
+                        Text(l10n.tr("config.zero_pages_desc"))
+                    }
+                    .disabled(!fex && lacks(.zeroPages))
+                    Divider()
                 }
-                .disabled(lacks(.emulator))
-                Divider()
-                Toggle(isOn: $draft.fastX87) {
-                    Text(l10n.tr("config.fast_x87_title"))
-                    Text(l10n.tr("config.fast_x87_desc"))
+                Group {
+                    Toggle(isOn: $draft.compactBlockRecords) {
+                        Text(l10n.tr("config.compact_records_title"))
+                        Text(l10n.tr("config.compact_records_desc"))
+                    }
+                    Divider()
+                    Toggle(isOn: $draft.fastX87) {
+                        Text(l10n.tr("config.fast_x87_title"))
+                        Text(fex ? l10n.tr("runner.fex.fast_x87_desc") : l10n.tr("config.fast_x87_desc"))
+                    }
+                    Divider()
+                    Toggle(isOn: $draft.checkRewrittenCode) {
+                        Text(l10n.tr("config.check_code_title"))
+                        Text(l10n.tr("config.check_code_desc"))
+                    }
+                    Divider()
+                    Toggle(isOn: $draft.translateSingleBlocks) {
+                        Text(l10n.tr("config.single_blocks_title"))
+                        Text(l10n.tr("config.single_blocks_desc"))
+                    }
                 }
-                .disabled(lacks(.emulator))
-                Divider()
-                Toggle(isOn: $draft.checkRewrittenCode) {
-                    Text(l10n.tr("config.check_code_title"))
-                    Text(l10n.tr("config.check_code_desc"))
+                .disabled(!fex && lacks(.emulator))
+                if runner.showsAudioPeriod {
+                    Divider()
+                    Toggle(isOn: $draft.matchAudioDevicePeriod) {
+                        Text(l10n.tr("config.audio_period_title"))
+                        if runner.showsWineSettings { Text(l10n.tr("config.audio_period_desc")) }
+                    }
+                    .disabled(runner.showsWineSettings && lacks(.audioDevicePeriod))
                 }
-                .disabled(lacks(.emulator))
-                Divider()
-                Toggle(isOn: $draft.translateSingleBlocks) {
-                    Text(l10n.tr("config.single_blocks_title"))
-                    Text(l10n.tr("config.single_blocks_desc"))
-                }
-                .disabled(lacks(.emulator))
-                Divider()
-                Toggle(isOn: $draft.matchAudioDevicePeriod) {
-                    Text(l10n.tr("config.audio_period_title"))
-                    Text(l10n.tr("config.audio_period_desc"))
-                }
-                .disabled(lacks(.audioDevicePeriod))
             }
             }
 
             if category == .appearance {
-            Card(title: l10n.tr("config.appearance_card"), symbol: "paintbrush",
-                 footnote: l10n.tr("config.appearance_footnote")) {
-                Toggle(isOn: $draft.macStyleIcons) {
-                    Text(l10n.tr("config.mac_icons_title"))
-                    Text(l10n.tr("config.mac_icons_desc"))
+                appearanceCard
+            }
+
+            if category == .folders && runner.showsFolders {
+                Card(title: l10n.tr("config.folders_card"), symbol: "folder",
+                     footnote: runner.showsWineSettings ? l10n.tr("config.folders_footnote") : nil) {
+                    let downloads = ProtectedMacFolder.downloads.displayName
+                    Toggle(isOn: runner.downloadsBinding($draft)) {
+                        Text(l10n.tr("config.folder_keep_title", downloads))
+                        Text(l10n.tr("config.folder_keep_desc", downloads))
+                    }
                 }
-                .disabled(lacks(.macIcons))
+            }
+
+            if category == .input && runner.showsInput {
+                Card(title: l10n.tr("config.keyboard_card"), symbol: "keyboard") {
+                    Toggle(l10n.tr("config.left_opt_alt"), isOn: $draft.leftOptionIsAlt)
+                    Toggle(l10n.tr("config.right_opt_alt"), isOn: $draft.rightOptionIsAlt)
+                    Divider()
+                    Toggle(isOn: $draft.rawMouse) {
+                        Text(l10n.tr("config.raw_mouse_title"))
+                        Text(l10n.tr("config.raw_mouse_desc"))
+                    }
+                    .disabled(runner.showsWineSettings && lacks(.rawMouse))
+                }
+            }
+            if category == .input && runner.showsDualSense {
+                dualSenseCard
+            }
+
+            if category == .advanced { advancedCards }
+
+            if category == .diagnostics {
+            PrefixDiagnosticsCard(prefix: prefix)
+            if runner.showsWineSettings || (runner.usesFEX && FEXProgramDraft.supports(prefix.metadata)) {
+                HangSnapshotCard(prefix: prefix)
+            }
+
+            Card(title: l10n.tr("config.debug_card"), symbol: "ladybug",
+                 footnote: l10n.tr(fex ? "config.fex_debug_detail" : "config.debug_footnote")) {
+                TextField("-all", text: $draft.debugChannels)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.body.monospaced())
                 Divider()
-                // Wine's own interface uses the Mac's components, always on by default (user
-                // decision 2026-12-07). These switches are only for a program that misbehaves
-                // with one of them, so they are tucked away.
+                Toggle(isOn: $draft.debugLogging) {
+                    Text(l10n.tr("config.debug_logging_title"))
+                    if runner.showsWineSettings { Text(l10n.tr("config.debug_logging_desc")) }
+                }
+                if runner.showsStreamlineLog {
+                    Divider()
+                    Toggle(isOn: $draft.streamlineLog) {
+                        Text(l10n.tr("config.streamline_log_title"))
+                        Text(l10n.tr("config.streamline_log_desc", PrefixSettings.streamlineLogName))
+                    }
+                }
+            }
+            }
+        }
+    }
+
+    private var appearanceCard: some View {
+        Card(title: l10n.tr("config.appearance_card"), symbol: "paintbrush",
+             footnote: runner.showsWineSettings ? l10n.tr("config.appearance_footnote") : nil) {
+            if runner.showsMacIcons { macIconStyleToggle.disabled(!fex && lacks(.macIcons)) }
+            if runner.showsMacAppearance || runner.showsNativeShell || runner.showsLiveControls {
+                if runner.showsMacIcons { Divider() }
                 DisclosureGroup(l10n.tr("config.native_troubleshooting_title")) {
                     VStack(alignment: .leading, spacing: 10) {
                         Text(l10n.tr("config.native_troubleshooting_desc"))
                             .font(.callout).foregroundStyle(.secondary)
-                        Toggle(isOn: $draft.macAppearance) {
-                            Text(l10n.tr("config.mac_appearance_title"))
-                            Text(l10n.tr("config.mac_appearance_desc"))
+                        if runner.showsMacAppearance {
+                            Toggle(isOn: $draft.macAppearance) {
+                                Text(l10n.tr("config.mac_appearance_title"))
+                                if !fex || runner.drawsMacControls { Text(l10n.tr("config.mac_appearance_desc")) }
+                            }
                         }
-                        Toggle(isOn: $draft.macSystemFont) {
-                            Text(l10n.tr("config.mac_font_title"))
-                            Text(l10n.tr("config.mac_font_desc"))
+                        if runner.showsWineSettings {
+                            macSystemFontToggle.disabled(lacks(.macSystemFont))
+                            Toggle(isOn: $draft.macFileDialogs) {
+                                Text(l10n.tr("config.mac_file_dialogs_title"))
+                                Text(l10n.tr("config.mac_file_dialogs_desc"))
+                            }
+                            .disabled(lacks(.macFileDialogs))
+                            Toggle(isOn: $draft.macMessageBoxes) {
+                                Text(l10n.tr("config.mac_message_boxes_title"))
+                                Text(l10n.tr("config.mac_message_boxes_desc"))
+                            }
+                            .disabled(lacks(.macMessageBoxes))
+                            macProgressToggle.disabled(lacks(.macProgress))
+                            macMenuToggles.disabled(lacks(.macMenus))
+                            Toggle(isOn: $draft.macColorFontPanels) {
+                                Text(l10n.tr("config.mac_pickers_title"))
+                                Text(l10n.tr("config.mac_pickers_desc"))
+                            }
+                            .disabled(lacks(.macPickers))
                         }
-                        .disabled(lacks(.macSystemFont))
-                        Toggle(isOn: $draft.macFileDialogs) {
-                            Text(l10n.tr("config.mac_file_dialogs_title"))
-                            Text(l10n.tr("config.mac_file_dialogs_desc"))
+                        if runner.showsNativeShell {
+                            Toggle(isOn: $draft.macDockAndNotifications) {
+                                Text(l10n.tr("config.mac_shell_title"))
+                                Text(l10n.tr("config.mac_shell_desc"))
+                            }
+                            .disabled(!fex && lacks(.macShell))
                         }
-                        .disabled(lacks(.macFileDialogs))
-                        Toggle(isOn: $draft.macMessageBoxes) {
-                            Text(l10n.tr("config.mac_message_boxes_title"))
-                            Text(l10n.tr("config.mac_message_boxes_desc"))
+                        if runner.showsLiveControls {
+                            Toggle(isOn: $draft.liveMacControls) {
+                                Text(l10n.tr("config.live_controls_title"))
+                                Text(l10n.tr("config.live_controls_desc"))
+                            }
+                            .disabled((!fex && lacks(.liveControls)) || !draft.macAppearance)
                         }
-                        .disabled(lacks(.macMessageBoxes))
-                        Toggle(isOn: $draft.macProgressPanels) {
-                            Text(l10n.tr("config.mac_progress_title"))
-                            Text(l10n.tr("config.mac_progress_desc"))
-                        }
-                        .disabled(lacks(.macProgress))
-                        Toggle(isOn: $draft.macMenus) {
-                            Text(l10n.tr("config.mac_menus_title"))
-                            Text(l10n.tr("config.mac_menus_desc"))
-                        }
-                        .disabled(lacks(.macMenus))
-                        Toggle(isOn: $draft.macMenuBar) {
-                            Text(l10n.tr("config.mac_menu_bar_title"))
-                            Text(l10n.tr("config.mac_menu_bar_desc"))
-                        }
-                        .disabled(lacks(.macMenus) || !draft.macMenus)
-                        Toggle(isOn: $draft.macColorFontPanels) {
-                            Text(l10n.tr("config.mac_pickers_title"))
-                            Text(l10n.tr("config.mac_pickers_desc"))
-                        }
-                        .disabled(lacks(.macPickers))
-                        Toggle(isOn: $draft.macDockAndNotifications) {
-                            Text(l10n.tr("config.mac_shell_title"))
-                            Text(l10n.tr("config.mac_shell_desc"))
-                        }
-                        .disabled(lacks(.macShell))
-                        Toggle(isOn: $draft.liveMacControls) {
-                            Text(l10n.tr("config.live_controls_title"))
-                            Text(l10n.tr("config.live_controls_desc"))
-                        }
-                        .disabled(lacks(.liveControls) || !draft.macAppearance)
-                    }
-                    .padding(.top, 6)
+                    }.padding(.top, 6)
                 }
             }
-            }
+        }
+    }
 
-            if category == .folders {
-            Card(title: l10n.tr("config.folders_card"), symbol: "folder", footnote: l10n.tr("config.folders_footnote")) {
-                // Documents is always kept inside the prefix (PrefixSettings.foldersKeptInPrefix).
-                ForEach([ProtectedMacFolder.downloads]) { folder in
-                    Toggle(isOn: Binding(
-                        get: { draft.foldersKeptInPrefix.contains(folder) },
-                        set: { keep in
-                            draft.foldersKeptInPrefix.removeAll { $0 == folder }
-                            if keep { draft.foldersKeptInPrefix.append(folder) }
-                        })) {
-                        Text(l10n.tr("config.folder_keep_title", folder.displayName))
-                        Text(l10n.tr("config.folder_keep_desc", folder.displayName))
-                    }
-                }
+    @ViewBuilder private var advancedCards: some View {
+        if (runner.showsWineSettings && !model.isOnRunner(prefix)) ||
+            (runner.showsFEXWinetricks && FEXProgramDraft.supports(prefix.metadata)) {
+            HStack(spacing: 12) {
+                Image(systemName: "shippingbox").foregroundStyle(Look.accent)
+                Text(l10n.tr(fex ? "winetricks.fex_detail" : "winetricks.detail"))
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button("Winetricks…") { showingWinetricks = true }.fwButton().fixedSize()
             }
+            .glassCard()
+            .sheet(isPresented: $showingWinetricks) {
+                WinetricksSheet(prefix: prefix)
             }
+        }
 
-            if category == .input {
-            Card(title: l10n.tr("config.keyboard_card"), symbol: "keyboard") {
-                Toggle(l10n.tr("config.left_opt_alt"), isOn: $draft.leftOptionIsAlt)
-                Toggle(l10n.tr("config.right_opt_alt"), isOn: $draft.rightOptionIsAlt)
-                Divider()
-                Toggle(isOn: $draft.rawMouse) {
-                    Text(l10n.tr("config.raw_mouse_title"))
-                    Text(l10n.tr("config.raw_mouse_desc"))
-                }
-                .disabled(lacks(.rawMouse))
-            }
-
-            dualSenseCard
-            }
-
-            if category == .advanced {
-            if !model.isOnRunner(prefix) {
-                HStack(spacing: 12) {
-                    Image(systemName: "shippingbox").foregroundStyle(Look.accent)
-                    Text(l10n.tr("winetricks.detail"))
-                        .font(.callout).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer()
-                    Button("Winetricks…") { showingWinetricks = true }.fwButton().fixedSize()
-                }
-                .glassCard()
-                .sheet(isPresented: $showingWinetricks) {
-                    WinetricksSheet(prefix: prefix)
-                }
-            }
-
+        if runner.showsRegistry {
             Card(title: l10n.tr("config.dll_overrides_card"), symbol: "puzzlepiece.extension",
                  footnote: l10n.tr("config.dll_overrides_footnote")) {
                 ForEach($draft.dllOverrides) { $override in
@@ -791,48 +1131,28 @@ struct ConfigurationTab: View {
                 }
                 .fwButton().controlSize(.small)
             }
+        }
 
+        let editor = runner.prefixEnvironment
+        if !editor.environmentSuggestions.isEmpty {
             Card(title: l10n.tr("config.env_card"), symbol: "terminal",
-                 footnote: l10n.tr("config.env_footnote")) {
-                EnvironmentEditor(variables: $draft.environment)
+                 footnote: runner.showsWineSettings ? l10n.tr("config.env_footnote") : nil) {
+                EnvironmentEditor(variables: $draft.environment, runner: editor)
             }
+        }
 
-            HStack(spacing: 12) {
-                Image(systemName: "play.rectangle").foregroundStyle(Look.accent)
-                Text(l10n.tr("command.detail"))
-                    .font(.callout).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer()
-                Button(l10n.tr("command.title") + "…") { showingRunCommand = true }
-                    .fwButton().fixedSize()
-            }
-            .glassCard()
-            .sheet(isPresented: $showingRunCommand) {
-                RunCommandSheet(prefixID: prefix.id)
-            }
-            }
-
-            if category == .diagnostics {
-            PrefixDiagnosticsCard(prefix: prefix)
-            HangSnapshotCard(prefix: prefix)
-
-            Card(title: l10n.tr("config.debug_card"), symbol: "ladybug",
-                 footnote: l10n.tr("config.debug_footnote")) {
-                TextField("-all", text: $draft.debugChannels)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.body.monospaced())
-                Divider()
-                Toggle(isOn: $draft.debugLogging) {
-                    Text(l10n.tr("config.debug_logging_title"))
-                    Text(l10n.tr("config.debug_logging_desc"))
-                }
-                Divider()
-                Toggle(isOn: $draft.streamlineLog) {
-                    Text(l10n.tr("config.streamline_log_title"))
-                    Text(l10n.tr("config.streamline_log_desc", PrefixSettings.streamlineLogName))
-                }
-            }
-            }
+        HStack(spacing: 12) {
+            Image(systemName: "play.rectangle").foregroundStyle(Look.accent)
+            Text(l10n.tr(prefix.isFEXMetadataPrefix ? "command.fex_detail" : "command.detail"))
+                .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            Button(l10n.tr("command.title") + "…") { showingRunCommand = true }
+                .fwButton().fixedSize()
+        }
+        .glassCard()
+        .sheet(isPresented: $showingRunCommand) {
+            RunCommandSheet(prefixID: prefix.id)
         }
     }
 
@@ -844,10 +1164,10 @@ struct ConfigurationTab: View {
                 Text(l10n.tr("config.ds_bluetooth_title"))
                 Text(l10n.tr("config.ds_bluetooth_desc"))
             }
-            .disabled(lacks(.dualSense))
+            .disabled((!fex && lacks(.dualSense)))
             Divider()
             Row(label: l10n.tr("config.ds_xinput_label"), detail: l10n.tr("config.ds_xinput_detail")) {
-                Picker(l10n.tr("config.ds_xinput_label"), selection: $draft.dualSenseXInput) {
+                Picker(l10n.tr("config.ds_xinput_label"), selection: $draft.displayedXInput) {
                     ForEach(DualSenseXInputMode.allCases, id: \.self) { mode in
                         Text(mode.displayName).tag(mode)
                             .disabled(mode == .pad && draft.dualSenseAsDualShock4)
@@ -855,8 +1175,8 @@ struct ConfigurationTab: View {
                 }
                 .labelsHidden().fixedSize()
             }
-            .disabled(lacks(.dualSense))
-            if draft.dualSenseXInput == .pad {
+            .disabled((!fex && lacks(.dualSense)))
+            if draft.displayedXInput == .pad {
                 Label(l10n.tr("config.ds_xinput_pad_note"), systemImage: "info.circle")
                     .font(.footnote).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -871,28 +1191,24 @@ struct ConfigurationTab: View {
                 Text(l10n.tr("config.ds_trigger_replace_title"))
                 Text(l10n.tr("config.ds_trigger_replace_desc"))
             }
-            .disabled(lacks(.dualSense))
+            .disabled((!fex && lacks(.dualSense)))
             Divider()
             Toggle(isOn: $draft.dualSenseEdgeAsDualSense) {
                 Text(l10n.tr("config.ds_edge_title"))
                 Text(l10n.tr("config.ds_edge_desc"))
             }
-            .disabled(lacks(.dualSense) || draft.dualSenseAsDualShock4)
+            .disabled((!fex && lacks(.dualSense)) || draft.dualSenseAsDualShock4)
             Toggle(isOn: $draft.dualSenseAsDualShock4) {
                 Text(l10n.tr("config.ds_ds4_title"))
                 Text(l10n.tr("config.ds_ds4_desc"))
             }
-            .disabled(lacks(.dualSense))
-            .onChange(of: draft.dualSenseAsDualShock4) { _, on in
-                // As a DualShock 4 the pad is not also an XInput controller.
-                if on, draft.dualSenseXInput == .pad { draft.dualSenseXInput = .off }
-            }
+            .disabled((!fex && lacks(.dualSense)))
             Divider()
             Toggle(isOn: $draft.dualSenseImprovedRumble) {
                 Text(l10n.tr("config.ds_rumble_improved_title"))
                 Text(l10n.tr("config.ds_rumble_improved_desc"))
             }
-            .disabled(lacks(.dualSense))
+            .disabled((!fex && lacks(.dualSense)))
         }
     }
 
@@ -921,7 +1237,7 @@ struct ConfigurationTab: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .disabled(lacks(.dualSense))
+        .disabled((!fex && lacks(.dualSense)))
     }
 
     private var syncNote: String? {
@@ -1011,10 +1327,13 @@ struct ConfigurationTab: View {
             .fwButton()
             .disabled(edited == prefix.metadata.settings && runtimeID == startingRuntimeID && profileID == prefix.metadata.profileID)
             Button(l10n.tr("app.apply")) {
-                Task { await model.apply(edited, runtimeID: runtimeID, profileID: profileID, to: prefix) }
+                Task {
+                    await model.apply(edited, runtimeID: runtimeID, profileID: profileID, to: prefix,
+                                      explicitFEXFolders: runner.usesFEX && runner.showsFolders)
+                }
             }
             .fwProminentButton()
-            .disabled(!hasChanges || !problems.isEmpty)
+            .disabled(!hasChanges || !canApplyRuntime || !problems.isEmpty)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .glassCard(padding: 14, tint: problems.isEmpty && hasChanges ? Look.wine : nil)
@@ -1051,24 +1370,43 @@ private func retinaMetalFXIdleComparison(retinaMode: Bool,
 }
 
 
-/// "75% · about 2268 × 1473": the screen a program sees at a render size, on the main display.
+extension RunnerSettings {
+    /// Match the camera inset and 640 × 480 floor in the FEX window server
+    /// (patches/fex-darwin/host/0002). Standard Wine keeps its usual preview.
+    func renderDimensions(_ percent: Int, points: CGSize, backingScale: Double,
+                          retina: Bool, cameraHeight: Double = 0, mode: FullScreenMode = .space) -> CGSize {
+        var size = points
+        let scale = displayFeatures != nil && !retina ? 1 : backingScale
+        var pixelsPerPoint = scale * Double(percent) / 100
+        if displayFeatures != nil {
+            let inset = ceil(cameraHeight + 1)
+            // Old presenters always reserved the housing, regardless of the saved Wine mode.
+            if (!showsFullScreenModes || mode == .space), cameraHeight > 0, inset < size.height / 2 {
+                size.height -= inset
+            }
+            pixelsPerPoint = min(scale, max(pixelsPerPoint, 640 / size.width, 480 / size.height))
+        }
+        return CGSize(width: (size.width * pixelsPerPoint).rounded(), height: (size.height * pixelsPerPoint).rounded())
+    }
+}
+
 @MainActor
-private func renderSizeLabel(_ percent: Int) -> String {
-    guard let screen = NSScreen.main else { return "\(percent)%" }
-    let scale = screen.backingScaleFactor
-    let width = Int((screen.frame.width * scale * Double(percent) / 100).rounded())
-    let height = Int((screen.frame.height * scale * Double(percent) / 100).rounded())
-    return LanguageManager.shared.tr("config.render_size_value", percent, width, height)
+private func renderSizeLabel(_ percent: Int, screen: NSScreen?, runner: RunnerSettings, retina: Bool, mode: FullScreenMode) -> String {
+    guard let screen else { return "\(percent)%" }
+    let size = runner.renderDimensions(percent, points: screen.frame.size, backingScale: screen.backingScaleFactor,
+                                       retina: retina, cameraHeight: screen.safeAreaInsets.top, mode: mode)
+    return LanguageManager.shared.tr("config.render_size_value", percent, Int(size.width), Int(size.height))
 }
 
 
-/// The compiled shaders kept for a prefix, with their sizes, and a way to remove them.
 struct ShaderCacheCard: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var l10n = LanguageManager.shared
     let prefix: Prefix
     @Binding var settings: PrefixSettings
     let runtime: WineRuntime?
+    let runner: RunnerSettings
+    @State private var errorKey: String?
     @AppStorage(ShaderPreparation.cacheLimitsKey) private var storedLimits = Data()
     @State private var refresh = 0
     @State private var entries: [ShaderCaches.Entry]?
@@ -1079,12 +1417,11 @@ struct ShaderCacheCard: View {
     private var own: [ShaderCaches.Entry] { (entries ?? []).filter { !$0.shared } }
     private var shared: [ShaderCaches.Entry] { (entries ?? []).filter(\.shared) }
 
-    private func name(_ kind: ShaderCaches.Kind) -> String { l10n.tr("shadercache.kind.\(kind.rawValue)") }
-
     private func clear(includingShared: Bool) {
         busy = true
         Task {
-            await model.clearShaderCaches(for: prefix, includingShared: includingShared)
+            do { try await model.clearShaderCaches(for: prefix, includingShared: includingShared) }
+            catch { errorKey = (error as? DarwinFEXShaderCaches.Failure) == .busy ? "shadercache.running" : "error.destination_unavailable" }
             busy = false
             refresh += 1
         }
@@ -1093,33 +1430,46 @@ struct ShaderCacheCard: View {
     var body: some View {
         let defaults = ShaderPreparation.cacheLimits(from: storedLimits)
         let limits = settings.shaderCacheLimits(defaults: defaults)
-        let dxmt = (runtime?.effectiveGraphicsBackend(for: settings.graphicsBackend) ?? settings.graphicsBackend) == .dxmt
-        let kk = settings.vulkanDriver == .kosmickrisp
-        let dxmtLimits = dxmt && runtime?.supportsDXMTArchiveLimits == true
-        let kkLimits = kk && runtime?.supportsShaderCacheLimits == true
-        let legacy = (dxmt && !dxmtLimits) || (kk && !kkLimits)
+        let fex = runner.usesFEX
+        // Budgets are editable for every installed backend. Only active backends
+        // validate and consume them, including WineD3D selected for D3D9 alone.
+        let mesa = fex ? runner.showsMesaGraphics : settings.vulkanDriver == .kosmickrisp
+        let dxmt = fex ? runner.showsPipelineArchive
+            : (runtime?.effectiveGraphicsBackend(for: settings.graphicsBackend) ?? settings.graphicsBackend) == .dxmt
+        let dxmtLimits = dxmt && (fex || runtime?.supportsDXMTArchiveLimits == true)
+        let mesaLimits = mesa && (fex || runtime?.supportsShaderCacheLimits == true)
+        let legacy = (dxmt && !dxmtLimits) || (mesa && !mesaLimits)
+        let invalid = fex ? (runner.usesPipelineArchive(for: settings) && limits.archive.gib == nil)
+                         || (runner.usesMesaCache(for: settings) && limits.mesa.gib == nil) : !limits.isValid
         Card(title: l10n.tr("shadercache.card"), symbol: "cpu", footnote: l10n.tr("shadercache.footnote")) {
-            if dxmt || kk || !limits.isValid {
-                if dxmt || kk || limits.archive.gib == nil {
+            if dxmt || mesa || invalid {
+                if dxmt || (!fex && (mesa || limits.archive.gib == nil)) {
                     ShaderCacheLimitRow(label: l10n.tr("shadercache.archive_limit"), limit: $settings.pipelineArchiveLimit,
-                                        supportsLimits: dxmtLimits || kkLimits, useDefault: $settings.useGlobalPipelineArchiveLimit,
+                                        supportsLimits: dxmtLimits || mesaLimits, useDefault: $settings.useGlobalPipelineArchiveLimit,
                                         defaultLimit: defaults.archive)
                         .disabled(!settings.metalPipelineArchive && limits.archive.gib != nil)
                 }
-                if kk || limits.mesa.gib == nil {
+                if mesa || (!fex && limits.mesa.gib == nil) {
                     ShaderCacheLimitRow(label: l10n.tr("shadercache.mesa_limit"), limit: $settings.mesaShaderLimit,
-                                        supportsLimits: kkLimits, useDefault: $settings.useGlobalMesaShaderLimit,
+                                        supportsLimits: mesaLimits, useDefault: $settings.useGlobalMesaShaderLimit,
                                         defaultLimit: defaults.mesa)
                 }
-                if !limits.isValid {
+                if invalid {
                     Text(l10n.tr("validation.shader_cache_limit", String(ShaderCacheLimit.maximumGiB)))
                         .font(.footnote).foregroundStyle(.orange)
+                }
+                if fex && mesa && dxmt {
+                    Text(l10n.tr("shadercache.fex_backends"))
+                        .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Text(l10n.tr("shadercache.inherit"))
                     .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Text(l10n.tr(legacy ? "shadercache.legacy" : "shadercache.limits"))
                     .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Divider()
+            }
+            if let errorKey {
+                Label(l10n.tr(errorKey), systemImage: "info.circle").font(.footnote).foregroundStyle(.secondary)
             }
             if let entries {
                 if entries.isEmpty {
@@ -1143,8 +1493,10 @@ struct ShaderCacheCard: View {
                     .accessibilityLabel(l10n.tr("runtime_dl.refresh"))
                     Button(l10n.tr("shadercache.clear")) { clear(includingShared: false) }
                         .fwButton().disabled(own.isEmpty || busy || model.isRunning(prefix))
-                    Button(l10n.tr("shadercache.clear_all")) { confirmShared = true }
-                        .fwButton().disabled(shared.isEmpty || busy || model.hasRunningPrograms)
+                    if !fex {
+                        Button(l10n.tr("shadercache.clear_all")) { confirmShared = true }
+                            .fwButton().disabled(shared.isEmpty || busy || model.hasRunningPrograms)
+                    }
                 }
                 if model.isRunning(prefix) || (!shared.isEmpty && model.hasRunningPrograms) {
                     Label(l10n.tr(model.isRunning(prefix) ? "shadercache.running" : "shadercache.shared_running"), systemImage: "info.circle")
@@ -1157,9 +1509,16 @@ struct ShaderCacheCard: View {
         .task(id: [refresh, model.isRunning(prefix) ? 1 : 0, busy ? 1 : 0]) {
             guard !busy else { return }
             repeat {
-                let updated = await model.shaderCacheEntries(for: prefix)
-                guard !Task.isCancelled else { return }
-                entries = updated
+                do {
+                    let updated = try await model.shaderCacheEntries(for: prefix)
+                    guard !Task.isCancelled else { return }
+                    entries = updated
+                    errorKey = nil
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    entries = []
+                    errorKey = (error as? DarwinFEXShaderCaches.Failure) == .busy ? "shadercache.running" : "error.destination_unavailable"
+                }
                 guard model.isRunning(prefix) else { return }
                 try? await Task.sleep(for: .seconds(15))
             } while !Task.isCancelled
@@ -1176,7 +1535,7 @@ struct ShaderCacheCard: View {
     private func row(_ entry: ShaderCaches.Entry) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(name(entry.kind))
+                Text(l10n.tr("shadercache.kind.\(entry.kind.rawValue)"))
                 Text(entry.url.lastPathComponent).font(.footnote).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
             Spacer()
@@ -1199,12 +1558,13 @@ struct HangSnapshotCard: View {
     let prefix: Prefix
 
     var body: some View {
+        let desc = l10n.tr(prefix.isFEXMetadataPrefix ? "config.fex_hang_desc" : "config.hang_desc")
         let blocker = model.hangSnapshotBlocker(for: prefix)
         let busy = model.busy[prefix.id] != nil
         let folder = model.service.hangSnapshotFolder(for: prefix)
         Card(title: l10n.tr("config.hang_card"), symbol: "waveform.path.ecg",
-             footnote: l10n.tr("config.hang_footnote")) {
-            Text(l10n.tr("config.hang_desc"))
+             footnote: l10n.tr(prefix.isFEXMetadataPrefix ? "config.fex_hang_footnote" : "config.hang_footnote")) {
+            Text(desc)
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1216,7 +1576,7 @@ struct HangSnapshotCard: View {
                 }
                 .fwProminentButton()
                 .disabled(blocker != nil || busy)
-                .help(blocker ?? l10n.tr("config.hang_desc"))
+                .help(blocker ?? desc)
                 Button(l10n.tr("config.hang_show")) { NSWorkspace.shared.open(folder) }
                     .fwButton()
                     .disabled(!FileManager.default.fileExists(atPath: folder.path))
@@ -1240,14 +1600,18 @@ struct PrefixDiagnosticsCard: View {
     let prefix: Prefix
 
     @State private var healthFindings: [PrefixHealth.Finding]?
+    @State private var swapchains: [LogDiagnostics.Swapchain] = []
     @State private var logFindings: [LogDiagnostics.Finding] = []
     @State private var showAllFindings = false
     @State private var copied = false
 
     private func reload() async {
+        healthFindings = nil
         let (health, logs) = await model.prefixDiagnostics(for: prefix)
+        guard !Task.isCancelled else { return }
         healthFindings = health
-        logFindings = logs
+        logFindings = logs.findings
+        swapchains = logs.swapchains
     }
 
     var body: some View {
@@ -1255,7 +1619,12 @@ struct PrefixDiagnosticsCard: View {
         Card(title: l10n.tr("config.health_card"), symbol: "stethoscope",
              footnote: l10n.tr("config.health_footnote")) {
             if let healthFindings {
-                if healthFindings.isEmpty {
+                if healthFindings.contains(where: { $0.kind == .runnerNotChecked }) {
+                    Label(l10n.tr("runner.pill") + " · " + l10n.tr("tools.c_drive_label") + " — " + l10n.tr("update.never_checked"),
+                          systemImage: "info.circle")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                } else if healthFindings.isEmpty {
                     Label(l10n.tr("config.health_ok"), systemImage: "checkmark.circle.fill")
                         .font(.callout)
                         .foregroundStyle(.green)
@@ -1265,13 +1634,26 @@ struct PrefixDiagnosticsCard: View {
                             HStack(alignment: .top, spacing: 8) {
                                 Image(systemName: finding.severity == .problem
                                       ? "exclamationmark.octagon.fill"
-                                      : "exclamationmark.triangle.fill")
-                                    .foregroundStyle(finding.severity == .problem ? .red : .orange)
+                                      : finding.kind == .fexLocalInitialized ? "checkmark.circle.fill"
+                                      : finding.kind == .fexBusy ? "clock" : "exclamationmark.triangle.fill")
+                                    .foregroundStyle(finding.severity == .problem ? Color.red :
+                                                     finding.kind == .fexLocalInitialized ? Color.green : Color.orange)
                                 Text(finding.detail)
                                     .font(.callout)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
+                    }
+                }
+
+                if !swapchains.isEmpty {
+                    Divider()
+                    Label(l10n.tr("config.health_swapchains"), systemImage: "display")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    ForEach(swapchains, id: \.self) { chain in
+                        Text(verbatim: "\(chain.executable) · \(chain.api.rawValue)")
+                            .font(.callout).textSelection(.enabled)
                     }
                 }
 
@@ -1354,6 +1736,8 @@ struct PrefixDiagnosticsCard: View {
                 }
             }
         }
-        .task(id: prefix.id) { await reload() }
+        .task(id: "\(prefix.id)|\(model.isOnRunner(prefix))|\(prefix.isFEXMetadataPrefix && model.isRunning(prefix))") {
+            await reload()
+        }
     }
 }

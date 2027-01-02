@@ -45,11 +45,11 @@ directory. Details and authorship: [Licence and provenance](#licence-and-provena
 
 | Folder | Patches | Applied to | Applied by | Used by |
 |---|---|---|---|---|
-| `x64/stage1-macos` | 13 | CrossOver 26.3 Wine source (Wine 11.0) | `scripts/build-wine.sh apply` | Patcher, x64 |
+| `x64/stage1-macos` | 15 | CrossOver 26.3 Wine source (Wine 11.0) | `scripts/build-wine.sh apply` | Patcher, x64 |
 | `x64/stage2-dwproton` | 41 (`misc` 4, `em-backports` 17, `ace-core` 20) | same | same | Patcher, x64 |
 | `x64/moltenvk` | 7 + 1 SPIRV-Cross | MoltenVK v1.4.2 | `scripts/build-moltenvk.sh` | Patcher (x64 and ARM payloads) and FineWine |
 | `ARM` | 17 (`stage1-macos` 7, `stage2-dwproton/ace-core` 6, `misc` 4) + `winemac-shim/fwalpha.m` | Wine 11.21 | `scripts/build-wine-arm.sh apply` | Patcher, ARM; also the base of FineWine's runtime |
-| `runtime` | 182 | Wine 12.0-rc1, after `ARM` | `scripts/build-finewine-runtime.sh apply` | FineWine |
+| `runtime` | 271 (+1 FEX x64) | Wine 12.0-rc1, after `ARM` | `scripts/build-finewine-runtime.sh apply` | FineWine |
 | `fex` | 23 | FEX-2612 | `scripts/build-fex.sh` | FineWine |
 | `dxmt` | 25 + meson cross file | DXMT (`DXMT_COMMIT`) | `scripts/build-dxmt.sh` | FineWine |
 | `dxvk` | 3 | DXVK 1.10.3 from CrossOver's source archive | `scripts/build-dxvk.sh` | FineWine |
@@ -80,7 +80,7 @@ other projects named above. As derivative works, the Wine patches (`x64/stage1-m
 | `gldirect` | MIT (Siliconium's patch) | Siliconium |
 | `mtld3d` | Zlib, like mtld3d | FineWine's own |
 | `kosmickrisp` | MIT, like Mesa | 0001-0003, 0006-0016, 0022-0023 from Mach9 (github.com/athei/mesa); the rest FineWine's own |
-| `vkd3d-proton` | LGPL-2.1-or-later, like vkd3d-proton | 0001-0008 from Mach9 (github.com/athei/vkd3d-proton, Alexander Theißen); 0009-0017 FineWine's own |
+| `vkd3d-proton` | LGPL-2.1-or-later, like vkd3d-proton | 0001-0008 from Mach9 (github.com/athei/vkd3d-proton, Alexander Theißen); 0009-0018 FineWine's own |
 
 This directory does not contain Wine or any other upstream project itself — only diffs to be
 applied to source trees you fetch separately (the build scripts do that).
@@ -549,7 +549,98 @@ Doc numbers below refer to [`docs/project-information/`](../docs/project-informa
 | `0187` | winemac: hand off fullscreen focus before the first click after launch | FineWine |
 | `0188` | ntdll: correlate long direct MSync waits with handled memory faults | FineWine |
 | `0189` | ntdll: separate repeated mixed read faults from ineligible loads and alias fills | FineWine |
-| `0190` | winemac: a display attached after Wine started gets its original mode recorded, so Retina mode reports it in pixels (it was reported in points, and windows on it were half size) | FineWine |
+| `0193` | win32u: expose Mac system fonts to programs that read the Windows Fonts folder directly | FineWine |
+| `0195` | winemac: a display attached after Wine started gets its original mode recorded, so Retina mode reports it in pixels (it was reported in points, and windows on it were half size) | FineWine |
+| `0196` | ntdll: protect tracked views and count remapped zero pages on `MEM_RESET` | FineWine |
+| [`0197`](runtime/0197-ntoskrnl-thread-information.patch) | ntoskrnl: report the current thread's owning process, PID and user TEB | DWProton port |
+| [`0198`](runtime/0198-ntdll-report-loaded-driver-images.patch) | ntoskrnl, server, ntdll, wow64: enumerate loaded driver images in both system module lists | DWProton port, reworked for Wine 12 |
+| [`0199`](runtime/0199-ntoskrnl-mdl-view-lifetime.patch) | ntoskrnl, ntdll, wow64: keep data section views alive while locked MDLs alias them | DWProton behavior, reworked for Wine 12 |
+| [`0200`](runtime/0200-ntoskrnl-device-stack-queries.patch) | ntoskrnl: return referenced lower and base devices from an attachment stack | FineWine |
+| [`0201`](runtime/0201-ntoskrnl-query-file-information.patch) | ntoskrnl: query file information using a file object or a device request | FineWine |
+| [`0202`](runtime/0202-services-select-the-driver-host-architecture.patch) | services, winedevice: select the driver host from the PE machine type on ARM64 | FineWine |
+| [`0203`](runtime/0203-ntoskrnl-open-files-without-device-hint.patch) | ntoskrnl: open ordinary files with `IoCreateFileSpecifyDeviceObjectHint` and a NULL hint | FineWine |
+| [`0204`](runtime/0204-rtl-generic-avl-tables.patch) | ntdll, ntoskrnl: share generic AVL table operations, including kernel Full lookup and insertion | FineWine |
+| [`0205`](runtime/0205-server-route-concurrent-mach-ports.patch) | server: route concurrent Mach port messages to the sending thread without blocking other clients | FineWine |
+| [`0206`](runtime/0206-ntoskrnl-file-device-queries.patch) | ntoskrnl: select the file's base device and the top of its associated stack | FineWine |
+| [`0207`](runtime/0207-ntoskrnl-driver-load-and-stop-errors.patch) | ntoskrnl, services: release failed driver loads and report refused driver stops | FineWine |
+| [`0208`](runtime/0208-server-device-file-lifetime.patch) | server, ntoskrnl, HTTP and HID drivers: separate last-handle cleanup from final device file close | FineWine |
+| [`0209`](runtime/0209-ntoskrnl-open-local-device-objects.patch) | ntoskrnl, server: open named devices in the calling driver host with `IoGetDeviceObjectPointer` | FineWine |
+| [`0210`](runtime/0210-ntoskrnl-reserve-driver-names.patch) | ntoskrnl, sechost: reserve driver names through startup and unload, and separate driver stops from Win32 dispatcher exit | FineWine |
+| [`0211`](runtime/0211-wdfldr-bind-registered-driver-libraries.patch) | wdfldr, ntoskrnl: load a registered framework in the driver host and bind clients to its callbacks | FineWine, registry layout from DWProton |
+| [`0212`](runtime/0212-wdfldr-trace-framework-binding.patch) | wdfldr: trace framework lookup separately from provider binding | FineWine |
+| [`0213`](runtime/0213-ntoskrnl-report-driver-start-errors.patch) | ntoskrnl: report driver startup failures in the stopped service status | FineWine |
+| [`0214`](runtime/0214-ntoskrnl-driver-object-extensions.patch) | ntoskrnl: allocate and look up client extensions on the driver object | FineWine |
+| [`0215`](runtime/0215-ntoskrnl-trace-driver-initialization.patch) | ntoskrnl: trace image load failures and actual DriverEntry calls and returns | FineWine |
+| [`0216`](runtime/0216-wdfldr-trace-invalid-bind-requests.patch) | wdfldr: distinguish invalid client requests from registry lookup failures | FineWine |
+| [`0217`](runtime/0217-ntoskrnl-processor-groups-and-broadcasts.patch) | ntoskrnl: map processor numbers, restore nested group affinities and synchronize processor broadcasts | FineWine |
+| [`0218`](runtime/0218-ntoskrnl-guarded-mutex-try-acquire.patch) | ntoskrnl: support nonblocking guarded mutex acquisition and track guarded regions per thread | FineWine |
+| [`0219`](runtime/0219-ntoskrnl-defer-final-object-release.patch) | ntoskrnl: transfer a final deferred object reference to a worker | FineWine |
+| [`0220`](runtime/0220-wdfldr-query-loader-interfaces.patch) | wdfldr: expose the standard loader and diagnostic query interfaces | FineWine |
+| [`0221`](runtime/0221-wdfldr-open-provider-device.patch) | wdfldr, ntoskrnl, server: open the registering provider's control device and close it before unload | FineWine |
+| [`0222`](runtime/0222-kernel32-thread-profiling.patch) | kernel32: support thread profiling queries and hardware counter profiles | FineWine |
+| [`0223`](runtime/0223-riched20-respect-utf8-rtf-input.patch) | riched20: read explicit UTF-8 RTF and show saved field results | FineWine |
+| [`0224`](runtime/0224-ntoskrnl-framework-startup.patch) | ntoskrnl: driver-specific keys, image paths, framework startup queries, fast mutexes and deferred calls | FineWine, informed by TUR |
+| [`0225`](runtime/0225-ntoskrnl-secure-devices.patch) | ntoskrnl, server: enforce device DACLs, class settings and exclusive opens before dispatch | FineWine |
+| [`0226`](runtime/0226-ntoskrnl-driver-execution-levels.patch) | ntoskrnl, hal: track logical IRQL across locks, DPCs and processor broadcasts | FineWine |
+| [`0227`](runtime/0227-ntoskrnl-interrupt-clocks.patch) | server, ntdll, ntoskrnl: measure sleep bias and report interrupt times in 100 ns units | FineWine |
+| [`0228`](runtime/0228-ntoskrnl-file-create-context.patch) | ntoskrnl: honor driver file creation context or fail before touching the file | FineWine |
+| [`0229`](runtime/0229-ntoskrnl-trace-driver-shutdown.patch) | ntoskrnl, winedevice: trace service STOP, driver unload and host shutdown separately | FineWine |
+| [`0230`](runtime/0230-ntoskrnl-executive-timers.patch) | ntoskrnl: waitable executive timers, queued callbacks and deletion after callback completion | FineWine |
+| [`0231`](runtime/0231-services-trace-driver-controls.patch) | services: distinguish driver and host STOP requests, status reports and process exit cleanup | FineWine |
+| [`0232`](runtime/0232-ntoskrnl-device-initialization.patch) | ntoskrnl: set DO_DEVICE_INITIALIZING on new device objects so KMDF can create the default queue | FineWine |
+| [`0233`](runtime/0233-ntoskrnl-partial-mdls.patch) | ntoskrnl, ddk: size MDLs with pointer-sized page entries and support partial I/O buffers | FineWine |
+| [`0234`](runtime/0234-msvcrt-fh4-bbt.patch) | msvcrt: read FH4 exception descriptors with basic block transformation flags and full-width compact integers | FineWine |
+| [`0235`](runtime/0235-ntoskrnl-coalescable-timers.patch) | ntoskrnl, ddk: implement coalescable WDM timers, read signal state and queue timer DPCs | FineWine |
+| [`0236`](runtime/0236-ntdll-threadpool-timer-windows.patch) | ntdll: honor a strict deadline inserted inside a threadpool timer window | FineWine |
+| [`0237`](runtime/0237-ntoskrnl-irp-completion.patch) | ntoskrnl, ddk: implement IoSetCompletionRoutineEx, propagate pending and select callbacks by current IRP status | FineWine |
+| [`0238`](runtime/0238-ntoskrnl-request-metadata.patch) | ntoskrnl, ddk: track thread activity IDs, IRP activity IDs and per-request wake marks | FineWine |
+| [`0239`](runtime/0239-ntoskrnl-wmi-provider-id.patch) | ntoskrnl, ddk: map a device object to a stable 32-bit WMI provider ID | FineWine |
+| [`0240`](runtime/0240-server-process-status.patch) | server: optionally trace termination requests separately from final process exit codes | FineWine |
+| [`0241`](runtime/0241-cfgmgr32-interface-lists.patch) | cfgmgr32: size and terminate ANSI and Unicode device interface lists in the caller's encoding | FineWine |
+| [`0242`](runtime/0242-ntoskrnl-device-interfaces.patch) | ntoskrnl, ddk: enumerate registered device interfaces by class, PDO and enabled state | FineWine |
+| [`0243`](runtime/0243-ntoskrnl-interface-notifications.patch) | ntoskrnl, ddk: deliver and drain local device interface notifications, defer activation until PnP start succeeds | FineWine |
+| [`0244`](runtime/0244-server-device-file-names.patch) | server, ntoskrnl, mountmgr: forward device-relative names at CREATE and reject unresolved raw-volume children | FineWine |
+| [`0245`](runtime/0245-server-device-name-queries.patch) | server, ntoskrnl, ntdll, wow64: query the driver for the name of an open device file | FineWine |
+| [`0246`](runtime/0246-ntoskrnl-target-notifications.patch) | ntoskrnl, server, ddk: deliver file-target notifications and service nested I/O within a driver host | FineWine |
+| [`0247`](runtime/0247-ntoskrnl-process-properties.patch) | ntoskrnl: query WOW64 and debug-port state for the referenced process, including native ARM64 | FineWine, after DWProton |
+| [`0248`](runtime/0248-services-track-nested-driver-instances.patch) | services: track independently reported nested driver instances across host shutdown | FineWine |
+| [`0249`](runtime/0249-ntoskrnl-bugcheck-reason-records.patch) | ntoskrnl, ddk: track bug-check reason callback registration and removal in the supplied record | FineWine |
+| [`0250`](runtime/0250-ntoskrnl-executive-push-locks.patch) | ntoskrnl, ddk: implement shared and exclusive executive push locks, including try-acquire | FineWine |
+| [`0251`](runtime/0251-ntdll-service-notification-diagnostics.patch) | ntdll: compare a known service notification code on request without logging the message or code | FineWine |
+| [`0252`](runtime/0252-ntoskrnl-audit-parameters.patch) | ntoskrnl, ddk: set one parameter in an absolute audit array without reporting an event | FineWine |
+| [`0253`](runtime/0253-ntoskrnl-driver-io-diagnostics.patch) | ntoskrnl: trace device and driver lookups, request dispatch and I/O completion separately | FineWine |
+| [`0254`](runtime/0254-ntoskrnl-device-publication.patch) | ntoskrnl, ddk: reject duplicate device links and trace device registration and link publication | FineWine |
+| [`0255`](runtime/0255-server-device-open-diagnostics.patch) | server: trace unresolved file-object names and the last open stage for driver devices on request | FineWine |
+| [`0256`](runtime/0256-server-global-dos-device-directory.patch) | server: resolve `\GLOBAL??` and `\??` to the same DOS device directory | FineWine |
+| [`0257`](runtime/0257-ntoskrnl-file-synchronous-flags.patch) | ntoskrnl, ddk: set synchronous and alertable file flags from the open mode | FineWine |
+| [`0258`](runtime/0258-server-resolve-device-link-suffixes.patch) | server, ntoskrnl: preserve device-relative paths in link targets and local CREATE replies | FineWine |
+| [`0259`](runtime/0259-server-unresolved-file-namespaces.patch) | server: distinguish missing DOS links, device names and pipe names in opt-in traces | FineWine |
+| [`0260`](runtime/0260-server-device-create-results.patch) | server, ntdll, ntoskrnl: deliver CREATE disposition, file attributes and the actual completion result | FineWine |
+| [`0261`](runtime/0261-server-dos-drive-lookup-diagnostics.patch) | server: report unresolved DOS drive letters separately from other DOS names | FineWine |
+| [`0262`](runtime/0262-ntdll-native-volume-paths.patch) | ntdll: resolve ordinary native volume file opens through an existing, verified DOS mapping | FineWine |
+| [`0263`](runtime/0263-kernelbase-dos-device-queries.patch) | kernelbase: handle large DOS-device query buffers and long directory entries | FineWine |
+| [`0264`](runtime/0264-server-claim-device-open-handles.patch) | server, ntdll, kernelbase: defer CREATE handle inheritance, preserve informational success and reserve cleanup | FineWine |
+| [`0265`](runtime/0265-ntdll-temporary-volume-handles.patch) | server, ntdll: scope temporary volume handles to the opening thread and distinguish missing paths | FineWine |
+| [`0266`](runtime/0266-server-process-handle-count.patch) | server, ntdll: count live process handles and enforce query access | FineWine |
+| [`0267`](runtime/0267-ntdll-system-root-opens.patch) | ntdll, wow64: open existing files under `\SystemRoot` and query their attributes | FineWine |
+| [`0268`](runtime/0268-ntdll-immediate-lock-completion.patch) | ntdll: deliver completion packets after successful inline overlapped file locks | FineWine |
+| [`0269`](runtime/0269-wow64-driver-store-redirection.patch) | wow64, ntdll: keep DriverStore in the native file-system view | FineWine |
+| [`0270`](runtime/0270-services-configuration-lifetime.patch) | services: preserve dependencies on unrelated updates and reject starts of deleted services | FineWine |
+| [`0271`](runtime/0271-services-native-driver-store.patch) | services: use the native DriverStore exception when selecting a driver host | FineWine |
+| [`0272`](runtime/0272-ntdll-mapped-parent-sharing.patch) | ntdll: avoid sharing conflicts on intermediate path components | FineWine |
+| [`0273`](runtime/0273-ntoskrnl-buffered-control-requests.patch) | ntoskrnl: own kernel-built buffered control requests through final completion | FineWine |
+| `0274` | winegstreamer: opt in to system-memory video output for Unreal Engine | winevideo, adapted for FineWine |
+| `0275` | ntdll: inspect service notification header sizes without reading text on request | FineWine |
+| `0276` | sechost: trace completed service API calls without service names or argument text | FineWine |
+| `0277` | server, ntoskrnl: notify subscribed driver hosts of initialized process and thread lifetimes | FineWine |
+| `0278` | server, ntoskrnl: publish startup and later user image mappings to subscribed driver hosts | FineWine |
+| `0279` | ntdll, server: resolve child opens on managed object-only drive letters | FineWine |
+| `0280` | ntoskrnl, server: pair object callbacks with local kernel handle creation, not reference lookup | FineWine |
+| `0281` | ntdll, server: distinguish submitted path forms and collected device CREATE results on request | FineWine |
+| [`0282`](runtime/0282-winemac-share-screen-geometry.patch) | winemac and the native FEX presenter: use the same camera inset and full-screen frame | FineWine |
+| [`0283`](runtime/0283-ntoskrnl-process-open-system-threads.patch) | ntoskrnl: kernel process opens use Ob callbacks; system threads use System PID 4; AMD64 `PsGetContextThread` thunk (FEX x64) | FineWine, dw-proton `dac7007ad0ab` |
+| [`0294`](runtime/0294-ntdll-wow64-fixed-section-address.patch) | ntdll: let 32-bit programs map a file at a chosen address while enforcing guest address limits | FineWine |
+| [`0298`](runtime/0298-winevulkan-bind-swapchain-images.patch) | winevulkan: bind images to swapchain slots without dereferencing a null memory handle | FineWine |
 
 Not in the folder: `0089` (never used), `0104` and `0125` (upstream in Wine 12), `0105` (folded into `0015`).
 
@@ -1498,7 +1589,38 @@ input-method ones:
   aliases (including writes), not all cache lookups or disk page-ins. No guest address
   or bytes are logged. `stall-trace.c` also performs 128 split reads and warms a
   regular mixed load. The six counters should sum to `mixed_load`.
-- `0190-winemac-a-display-attached-after-wine-started-keeps-its-retina-size.patch`: Retina mode
+- `0190-winemac-host-dxmt-child-windows-across-processes.patch`: when DXMT renders into
+  a local child of another process's top-level window, host its Metal layer there through
+  Wine's existing remote layer messages. Track the child in win32u so the layer follows
+  its position, size, visibility and lifetime. Build `win32u.so` and `winemac.so` together.
+  `tests/runtime/d3d11-host.c`, `d3d11-window.c --child` and `d3d11-host.m` check the
+  visible regions of a transparent window, not just the swap chain's back buffer.
+- `0191-kernelbase-use-hwnd-presentation-for-embedded-webview2.patch`: extend `0015`
+  to the loaded WebView2 engine in embedded browser mode. Keep the GPU in the browser
+  process and disable `ForceSWDCompWhenDCompFallbackRequired` without replacing the
+  browser's other disabled features. `FINEWINE_CHROMIUM_FLAGS` still overrides the
+  defaults; `none` opts out. `0120` remains a separate startup fix. Tests:
+  `tests/runtime/webview-flags.c`, `command-line-additions.c` and `chromium.c`.
+- `0192-winemac-preserve-source-alpha-in-metal-windows.patch`: pass `AC_SRC_ALPHA`
+  through win32u. A Metal layer in a per-pixel host or a DWM blur-behind window
+  needs both a clear backing colour and non-opaque presentation. Keep the host's
+  own layered image, including borders and shadows. Follow changes on attached
+  remote layers without polling. Constant opacity alone does not opt in. Build
+  `win32u.so` and `winemac.so` together. `tests/winemac/run-metal-alpha.sh`
+  checks the composited pixels; the D3D11 tests also switch modes on live layers
+  in one and two processes. See [note 64](../docs/project-information/64-embedded-browser-presentation.md).
+- `0193-win32u-expose-mac-system-fonts-to-file-based-loaders.patch`: some programs read
+  font names straight from files under `C:\windows\Fonts`. Link the public system files
+  during Wine's CoreText scan, leaving existing files alone. Skip those links in the
+  earlier GDI directory scan so the external fonts stay registered for DirectWrite.
+  `tests/runtime/cjk.c` enumerates the folder and reads the font headers through Win32.
+  See [note 26](../docs/project-information/26-chinese-japanese-and-korean-text.md).
+- `0194-winemac-defer-pending-opengl-updates-to-the-render-thread.patch`: a minimized
+  window could keep downloading but stop responding to the Dock. In `viewWillDraw`,
+  mark pending GL contexts for the render thread instead of attaching a drawable
+  during an AppKit redraw. `tests/winemac/run-pending-gl.sh` checks both bound and
+  latent contexts. See [note 64](../docs/project-information/64-embedded-browser-presentation.md).
+- `0195-winemac-a-display-attached-after-wine-started-keeps-its-retina-size.patch`: Retina mode
   reports a display in pixels only while its mode matches the original mode recorded for it,
   and the modes were recorded once per Wine session for the displays attached then. A monitor
   plugged in later was reported in points, so a launcher dragged onto it was tiny and a
@@ -1506,6 +1628,126 @@ input-method ones:
   no entry now gets one from its current mode when it is first looked up, published under its
   name only once complete. `tests/runtime/late-display.m` attaches a HiDPI virtual display and
   `tests/runtime/late-display.c` prints what programs see.
+- `0196-ntdll-reclaim-zero-backed-pages-on-mem-reset.patch`: extend `0168` to skip write-watch,
+  ARM64EC, placeholder and uncached views and invalidate aliases before remapping. On Apple
+  silicon, only allocations backed by `0036` use the zero file. The memory log's `reset-remapped`
+  counts MiB replaced on zero-backed resets, not unique pages or physical savings.
+  `tests/runtime/mem-reset-pages.c` measures repeated resets and readback and checks mixed
+  protections, write tracking and shared mappings.
+
+- `0197` to `0206`: [Driver checks](../tests/runtime/driver-checks.sh) compare thread identity,
+  module lists, stack references and file queries across hosts. An I/O request refers to its
+  originating thread. A system thread has no user TEB. MDLs preserve Wine views, not physical pages.
+  The driver machine selects the host even within a shared service group. There is no ARM32 host.
+- `0207` to `0210`: balance failed loads and distinguish last-handle CLEANUP from final CLOSE.
+  [The lifetime test](../tests/runtime/driver-lifetime.c) checks deferred release. A refused STOP
+  leaves the service attached. Reserve the name through entry and unload.
+- `0211` to `0221`: the [WDF loader](../docs/project-information/65-driver-host-and-wdf.md)
+  needs a registered provider in the same host. This series does not install KMDF.
+  [The binding tests](../tests/runtime/driver-wdf-split.c) cover missing and malformed mappings,
+  two table layouts, rollback, provider-device lifetime and unload ordering.
+  The [scheduler tests](../tests/runtime/driver-scheduler.c) cover affinity, broadcasts and guarded regions.
+- `0222` and `0223`: [thread profiling](../tests/runtime/missing-functions.c) tracks the owner
+  and lifetime of a profile. Dispatch accounting returns `ERROR_NOT_SUPPORTED`.
+  [RichEdit](../tests/runtime/richedit-utf8.c) preserves literal UTF-8 without changing hexadecimal escapes.
+- `0224` to `0233`: the host enforces [device access](../tests/runtime/driver-security.c)
+  with the caller's Wine token. Unsupported class policy fails creation. Logical interrupt levels
+  do not mask hardware interrupts. See the [timer](../docs/project-information/65-driver-host-and-wdf.md#ordinary-executive-timers),
+  [queue](../docs/project-information/65-driver-host-and-wdf.md#control-device-initialization-and-io-queues)
+  and [partial MDL](../docs/project-information/65-driver-host-and-wdf.md#partial-io-buffers) checks.
+- `0234`: rebuild both `vcruntime140_1.dll` and `ucrtbase.dll` for the
+  [x64 FH4 tests](../docs/project-information/65-driver-host-and-wdf.md#0234-x64-fh4-exception-handling).
+- `0235` to `0239`: [timer windows](../docs/project-information/65-driver-host-and-wdf.md#wdm-timers-and-coalescing-windows),
+  [IRP completion](../docs/project-information/65-driver-host-and-wdf.md#completion-selection-and-driver-lifetime)
+  and [metadata](../tests/runtime/driver-metadata.c) use host-local state. Wake marks do not wake
+  hardware. WMI identifiers do not deliver events.
+- `0240` to `0246`: enable [process exit tracing](../scripts/README.md#process-exit-status-check)
+  before starting the server. [Interface registration](../docs/project-information/65-driver-host-and-wdf.md#device-interface-notifications)
+  and [file-target removal](../docs/project-information/65-driver-host-and-wdf.md#file-target-notifications)
+  have different lifetimes. The driver can return a [file name](../docs/project-information/65-driver-host-and-wdf.md#querying-an-open-device-file-name)
+  different from the suffix it received at CREATE.
+- `0247` to `0255`: see the [driver controls](../docs/project-information/65-driver-host-and-wdf.md#0247-to-0250-driver-controls),
+  [notification checks](../scripts/README.md#service-notification-checks) and [driver I/O traces](../scripts/README.md#driver-io-traces).
+  The diagnostic channels are opt-in. A pending handoff is not a successful open.
+- `0256` to `0266`: [DOS aliases](../tests/runtime/driver-security.c) share a namespace per prefix.
+  [CREATE](../tests/runtime/driver-query.c) returns the driver's result at completion. A provisional
+  handle cannot be inherited before the caller claims it. [Volume opens](../tests/runtime/driver-volume.c)
+  check for leaks using the [live handle count](../tests/runtime/process-handle-count.c).
+- `0267` to `0273`: [native paths](../tests/runtime/driver-system-root.c) and the service manager
+  must agree on `DriverStore` redirection. [File locks](../tests/runtime/file-lock-completion.c)
+  notify completion ports on eligible inline success. See [service configuration](../tests/runtime/service-configuration.c)
+  and [buffered IOCTL ownership](../tests/runtime/driver-buffered-ioctl.c).
+  For `0197` through `0273`, use the [matching server protocol and rebuild instructions](../docs/project-information/65-driver-host-and-wdf.md#reproducing-the-checks).
+- `0274-winegstreamer-opt-in-unreal-engine-system-memory-video.patch`: with
+  `FINEWINE_UNREAL_ENGINE_VIDEOS=1`, use system-memory samples for Unreal Engine's Electra
+  player. See [note 66](../docs/project-information/66-unreal-engine-videos.md).
+- `0275-ntdll-service-notification-layout.patch`: opt into the first parameter's
+  counted header instead of the `0251` code comparison. Never follow a caption
+  or text buffer in this mode, including when the length exceeds capacity.
+  The [service notification checks](../scripts/README.md#service-notification-checks)
+  also verify the original stub result and untouched response.
+- `0276-sechost-service-api-diagnostics.patch`: `trace+serviceapi` reports
+  service API results with public numeric fields. Failed operations do not
+  read the status buffer. Use `+timestamp,+pid` to identify the calling
+  process and thread, not the service. See the [SCM checks](../scripts/README.md#service-configuration-and-multihost-checks).
+- `0277-ntoskrnl-driver-lifecycle-notifications.patch`: publish actual startup
+  and exit observations instead of firing callbacks on object lookup. The
+  per-host worker permits nested device I/O; callbacks drain per service.
+  Regenerate protocol 1008 and rebuild wineserver, Unix ntdll and both
+  ntoskrnl images. See [scope and checks](../docs/project-information/65-driver-host-and-wdf.md#0277-driver-lifecycle-notifications).
+- `0278-ntoskrnl-image-mapping-notifications.patch`: include ordinary user
+  PE views in the notification queue, not `SEC_IMAGE_NO_EXECUTE`. Retain
+  synchronous local kernel image notifications, count duplicate registrations
+  separately and drain concurrent calls. Regenerate protocol 1009 and rebuild
+  wineserver, Unix ntdll and both ntoskrnl images. [Image checks](../docs/project-information/65-driver-host-and-wdf.md#0278-user-image-notifications).
+- `0279-ntdll-managed-drive-children.patch`: on an ordinary drive-child
+  `FILE_OPEN` path miss with no Unix mapping, permit a managed device to
+  consume the suffix. Keep ordinary access checks, rejection status and
+  completion results. Regenerate protocol 1010 and rebuild wineserver with
+  Unix ntdll. [Drive and alias controls](../docs/project-information/65-driver-host-and-wdf.md#0279-object-only-drive-children).
+- `0280-ntoskrnl-handle-create-callbacks.patch`: report the real open result
+  and granted access to each paired post callback on local process and thread
+  pointer opens. Referencing an existing handle does not create one. Regenerate
+  protocol 1011; rebuild wineserver, Unix ntdll and both ntoskrnl images.
+  [Test and scope](../docs/project-information/65-driver-host-and-wdf.md#0280-object-handle-creation).
+- `0297-ntdll-skip-unbound-read-completions.patch`: skip the server round
+  trip for a cached overlapped file read when no completion port is bound.
+  Binding a port through a duplicate or inherited handle invalidates the
+  shortcut. Regenerate protocol 1012 and rebuild wineserver and Unix ntdll
+  together. `tests/runtime/file-read-completion.c` checks late binding,
+  handle reuse and delivery with and without a completion port.
+- `0298-winevulkan-bind-swapchain-images.patch`: when a Vulkan program binds an
+  image to a swapchain slot, the driver gets the memory from the slot. Wine
+  now passes the required null memory handle through in both 32-bit and
+  64-bit calls. Run `vulkan-upscale.exe 1 alias` from `tests/runtime/vulkan-upscale.c`
+  to draw through the bound images and present the original swapchain.
+- `0283-ntoskrnl-process-open-system-threads.patch`: the FEX x64 shared Wine
+  queue implements kernel `ZwOpenProcess` through `ObOpenObjectByPointer`, so
+  process handle-create callbacks run on the requesting thread. System threads
+  started with a NULL process handle enter their driver routine with the real
+  thread ID and System process identity (PID 4). It also supplies AMD64's
+  `PsGetContextThread` thunk. Both Wuthering Waves ACE-CORE services remained RUNNING
+  for an 18-second direct launch with repeated monitor callbacks and no Tace
+  or Wace bugcheck. `tests/runtime/driver-object-notify.c` was compiled with Wine's
+  x64 DDK and run in a disposable FEX prefix: the System thread opened the real host
+  process with `PROCESS_DUP_HANDLE`, and the paired callbacks verified System PID 4,
+  the System EPROCESS, the requesting KTHREAD, object type, access and call context.
+  This patch is selected by `scripts/fex-x64/driver-series.py`, not the unverified
+  native runtime queue; no server ABI changes.
+- `0281-ntdll-device-path-diagnostics.patch`: optional `trace+driverpath`
+  reports bounded spelling classes and the delegated open result without
+  names or handle values. `FINEWINE_DEVICE_OPEN=1` now distinguishes `claim`
+  from `handoff`. No new protocol. [Trace verification](../scripts/README.md#driver-io-traces).
+- `0294-ntdll-wow64-fixed-section-address.patch`: a 32-bit program could not
+  map a view back at the address it had just released. `NtMapViewOfSection`
+  compared the 32-bit address mask with the Mac address of the window from
+  `0043`. Check the offset within that window instead. `suite32.c` checks
+  accepted and rejected masks and leading-zero counts.
+- `0296-winemac-limit-opaque-surface-copies-to-pending-damage.patch`: for an
+  opaque window, convert the current and previous repaint from the latest
+  bitmap. This keeps both alternating IOSurfaces up to date without copying
+  an entire window for a small edit. Startup, masks and per-pixel alpha still
+  use full copies. `tests/winemac/run-surface-damage.sh` checks both buffers.
 
 Dropped in the move to Wine 12.0-rc1 because upstream has them (doc 54): `0104` (msi: x64 custom
 actions in an x64/ARM64EC custom action server on ARM64; upstream a1e2ee08) and `0125` (win32u:
@@ -1552,6 +1794,7 @@ in both precision modes.
 | `0023` | specialize repeated x64 scalar and vector reads on mixed host pages |
 | `0024` | code buffers writable and executable at once on macOS (MAP_JIT through runtime 0170, write scopes around every code-buffer write; `FEX_JITBUFFERS=0` turns it off) |
 | `0025` | retain colliding hot x64 load sites in the checked-read table |
+| [`0026`](fex/0026-arm64ec-syscall-dispatch.patch) | avoid a host page fault on the shared data read in x64 system call stubs, with [runtime 0292](runtime/0292-ntdll-arm64ec-syscall-dispatch.patch) |
 
 - `0001-arm64ec-read-the-teb-from-thread-specific-data-on-macos.patch` replaces FEX's ten reads
   of the TEB through x18 with the thread-specific data lookup the runtime uses.
@@ -1678,6 +1921,27 @@ in both precision modes.
   eight loads at guest addresses with identical old indices, cools one and checks
   updated data. Compare the timed loop with counters off, then compare `read` and
   `hit` with `FINEWINE_MIXED_STATS=1`. This is a collision test, not a frame-time test.
+- `0026`: before choosing `syscall` or `int 0x2e`, Wine's x64 stubs test a byte
+  at `0x7ffe0308`. With runtime `0292`, FEX translates absolute `TEST`, `MOV`
+  and `MOVZX` reads wholly inside the shared page to loads from the same live
+  data that Wine's signal handler reads. The guest still tests the byte, takes
+  the branch and enters Wine through the original syscall path. Older runtimes
+  and persistent translations keep the original loads. The runtime test
+  `arm64ec-dispatch.c` compares absolute and indirect reads and checks guest
+  addresses on faults. To measure the difference, compare the thread alert
+  cases in `tests/runtime/bench.c sync-detail` with and without the pair.
+
+### Darwin x64 runner: Linux syscall dispatch
+
+[`fex-darwin/kernel/0019`](fex-darwin/kernel/0019-syscall-dispatch-rip.patch)
+lets LKD read just the post-syscall instruction pointer from the Darwin engine
+when checking the syscall user dispatch interval. Older engines still supply
+all registers. Neither Wine's clock source nor the wait operations change.
+Compare `tests/runtime/fex-x64-cost.c` on identical guest images; the headless
+`tests/runtime/fex-x64-clock.py` checks the shared 10 MHz time base against
+Darwin's continuous clock across threads and processes. The Linux guest test
+`tests/runtime/fex-x64-sud.c` covers range boundaries, selector faults and
+the blocked syscall's SIGSYS frame.
 
 ## `dxmt/` — Direct3D 10 and 11 on Metal
 
@@ -2093,6 +2357,9 @@ user's decision). See [37-kosmickrisp-and-vkd3d-proton.md](../docs/project-infor
 | `0085` | correlate slow Metal calls with Vulkan pipeline requests and Wine waits | FineWine |
 | `0086` | share large Metal libraries across concurrent and repeated requests | FineWine |
 | `0087` | keep colliding stages and overlap two cold graphics libraries | FineWine |
+| `0088` | bound live UMA budget headroom and release the host port after each query | FineWine |
+| `0089` | expose the host mapping and byte layout of descriptor sets | FineWine |
+| `0090` | reuse burst upload buffers within a shared 64 MiB surplus across command pools | FineWine |
 
 - `0001-kk-transform-feedback.patch`: VK_EXT_transform_feedback, which vkd3d-proton will not
   create a device without ("Lacking support for transform feedback") and Direct3D stream
@@ -2520,8 +2787,8 @@ Each patch says how it was checked; all four are FineWine's own.
   per shader. Write-up: [`docs/project-information/50-re-engine.md`](../docs/project-information/50-re-engine.md).
 
 - `0049`: the Vulkan heap is at most half of physical RAM (8 GiB on a 16 GiB Mac) and no
-  larger than Metal's recommended working set. Its live budget accounts for usage and free
-  and inactive memory. This is an advertised budget, not a cap on total process memory.
+  larger than Metal's recommended working set. See `0088` for the live budget. This is
+  an advertised budget, not a cap on total process memory.
 - `0050`: in addition to 0036's idle writes, pending builds trigger a checkpoint after 64
   build calls or the flush interval. New builds wait while admitted builds drain and Metal
   writes the chunk. See 0059 for the drain timeouts. The trigger counts calls, not bytes.
@@ -2632,7 +2899,7 @@ Each patch says how it was checked; all four are FineWine's own.
 - `0068`: initialize the free upload count even when the allocator returns nonzero
   storage. A successful `VK_COMMAND_POOL_RESET_RELEASE_RESOURCES_BIT` reset frees
   cached upload buffers, including those just returned by the reset. Ordinary resets
-  still reuse up to 32 buffers. `tests/kosmickrisp/pool-upload.c` checks both reset
+  reused up to 32 buffers before `0090`. `tests/kosmickrisp/pool-upload.c` checks both reset
   modes with zero-filled and nonzero allocations. It counts allocations, not RSS.
 - `0069`: for an expired nonzero deadline, check the shared event before a zero-ms
   Metal wait. A pending event can return timeout or device loss immediately. A ready
@@ -2792,6 +3059,25 @@ Each patch says how it was checked; all four are FineWine's own.
   or serialization still invalidate it. Run `python3 -I tests/kosmickrisp/library-pair.py
   <patched-mesa>` for deliberately colliding keys, failures and opposing
   concurrent requests. Use `disk-cache.sh` in both directions for `0086`/`0087`.
+- `0088`: `VK_EXT_memory_budget` no longer treats every inactive page as free. Bound
+  the inactive contribution by non-speculative file pages and the extra headroom by
+  Metal's recommended working set minus the task footprint. The latter can already
+  include GPU allocations. Keep `0049`'s 90% margin, heap size and resource limits.
+  Release the Mach host port after each query. This is advice for Vulkan clients;
+  DXMT's DXGI budget is separate. `tests/kosmickrisp/memory-budget.c` checks allocation, free and port
+  references. Run `sh tests/kosmickrisp/memory-headroom.sh <patched-mesa>` to check
+  the arithmetic without putting the machine under pressure.
+- `0089`: `VK_VALVE_descriptor_set_host_mapping` exposes the pool's existing CPU
+  mapping for the set's lifetime. Return the layout's stride and offset for each
+  copyable binding, not a hardcoded Metal descriptor size. An immutable sampler
+  or a dynamic buffer cannot be copied this way.
+- `0090`: ordinary resets keep the first 32 idle upload buffers per pool as before.
+  For repeated large recordings, pools can share another 512 idle 128 KiB buffers
+  per device, up to 256 total per pool. The budget counts only the extra cached
+  buffers, not active uploads or total GPU memory. Active pools shed up to eight
+  cold buffers per sweep after a burst. Explicit trim and release still drop all
+  idle buffers. `run-submit-reuse.sh` races four pools for the budget;
+  `pool-upload.c` checks ordinary and burst reuse with the real driver.
 
 ## `vkd3d-proton/` — Direct3D 12 on KosmicKrisp
 
@@ -2802,7 +3088,7 @@ KosmicKrisp: `d3d12.dll` and `d3d12core.dll` in the runtime's `lib/vkd3d-proton`
 that folder comes first on `WINEDLLPATH`. Wine's DXGI presents its swap chains (runtime patch
 0096). Patches 0001 to 0008 are the eight commits of Mach9's vkd3d-proton
 (github.com/athei/vkd3d-proton, branch `macos-patched`, by Alexander Theißen; LGPL 2.1 or
-later, as vkd3d-proton), applied with no change to the code; 0009 to 0017 are FineWine's.
+later, as vkd3d-proton), applied with no change to the code; 0009 to 0018 are FineWine's.
 
 | Patch | What it does | Origin |
 |---|---|---|
@@ -2823,6 +3109,7 @@ later, as vkd3d-proton), applied with no change to the code; 0009 to 0017 are Fi
 | `0015` | align heaps on Metal drivers to 64 KiB | FineWine |
 | `0016` | preserve Unicode cache paths and executable names | FineWine |
 | `0017` | distinguish slow graphics PSO creation from variants needed at draw time | FineWine |
+| `0018` | copy descriptors directly when both KosmicKrisp heap layouts match | FineWine |
 
 - `0001-vkd3d-null-descriptors-are-written-with-a-type-each-mutable-set-can-hold.patch`: a
   null descriptor was written with the type asked for into every bindless set, also into sets
@@ -2912,6 +3199,12 @@ later, as vkd3d-proton), applied with no change to the code; 0009 to 0017 are Fi
   sampling interval and rounding; discard comparisons across sleep or where
   multiple calls fit. `python3 -I tests/vkd3d-proton/pipeline-provenance.py
   <patched-vkd3d-proton>` checks the wrappers with a fake clock and Vulkan call.
+- `0018`: use the existing copy templates if KosmicKrisp `0089` reports the
+  same nonzero stride and offset for both layouts and both heaps are mapped.
+  Otherwise use Vulkan copies. Compare `tests/runtime/bench-d3d12.c` in
+  `descriptors` mode with and without
+  `VKD3D_DISABLE_EXTENSIONS=VK_VALVE_descriptor_set_host_mapping`. Run
+  `tests/runtime/d3d12-descriptor-copy.c` in both modes for GPU readback.
 
 ## `spike-32bit/` — not applied
 

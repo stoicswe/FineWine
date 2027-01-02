@@ -23,9 +23,10 @@ import json
 import re
 import sys
 import zipfile
+from collections import deque
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Iterable, List, Optional, Tuple
+from typing import Callable, Iterable, List, Optional, Tuple
 
 
 @dataclass(frozen=True)
@@ -73,6 +74,103 @@ BENIGN_MARKERS = (
 
 def is_benign_line(lower: str) -> bool:
     return any(marker in lower for marker in BENIGN_MARKERS)
+
+
+# Loads can nest on one thread. Never infer a service name from an earlier line.
+WINE_RECORD_PREFIX = (
+    r"(?:(?P<time>[0-9]{1,10}\.[0-9]{3}):)?(?:(?P<pid>[a-fA-F0-9]{4,8}):)?"
+    r"(?P<tid>[a-fA-F0-9]{4,8}):"
+)
+DRIVER_HEADER = re.compile(WINE_RECORD_PREFIX + r"trace:(?P<record>(?:wdfldr|driverinit):\w+) ")
+DRIVER_NAME = r'L"(?P<name>[^"\r\n]{1,300})"'
+DRIVER_STATUS = r"(?P<status>0|0[xX][a-fA-F0-9]{1,8})\."
+SCM_HOST_PID = r"(?P<host_pid>[a-fA-F0-9]{4,8})"
+SCM_DWORD = r"[0-9]{1,10}"
+DRIVER_SERVICE = "Service " + DRIVER_NAME + ": "
+DRIVER_RECORDS: dict[str, list[Tuple[str, re.Pattern[str]]]] = {}
+for record, stage, message in (
+    ("wdfldr:get_service_path", "request", "Component " + DRIVER_NAME
+     + r", target (?P<target>[0-9]{1,10}\.[0-9]{1,10}\.[0-9]{1,10}), "
+       r"minimum minor (?P<minimum_minor>[0-9]{1,10}), (?P<functions>[0-9]{1,10}) functions\."),
+    ("wdfldr:get_service_path", "selection", "Selected service " + DRIVER_NAME + r" at version depth (?P<depth>[0-3])\."),
+    ("wdfldr:WdfVersionBind", "invalid", r"Invalid bind request, status (?P<status>0[xX][cC]000000[dD])\."),
+    ("wdfldr:WdfVersionBind", "lookup", "Service lookup failed, status " + DRIVER_STATUS),
+    ("wdfldr:WdfVersionBind", "bind", "Provider bind status " + DRIVER_STATUS),
+    ("wdfldr:WdfRegisterLibrary", "registration", "Library registration status " + DRIVER_STATUS),
+    ("wdfldr:WdfVersionUnbind", "unbind", "Client unbind status " + DRIVER_STATUS),
+    ("driverinit:init_driver", "image", DRIVER_SERVICE + "image load failed, status " + DRIVER_STATUS),
+    ("driverinit:init_driver", "setup", DRIVER_SERVICE + "entry setup failed, status " + DRIVER_STATUS),
+    ("driverinit:init_driver", "no-entry", DRIVER_SERVICE + r"no entry point\."),
+    ("driverinit:init_driver", "call", DRIVER_SERVICE + r"calling DriverEntry\."),
+    ("driverinit:init_driver", "return", DRIVER_SERVICE + "DriverEntry returned status " + DRIVER_STATUS),
+    ("driverinit:device_handler", "stop", DRIVER_SERVICE + r"forwarded STOP\."),
+    ("driverinit:ZwUnloadDriver", "unload-rejected", DRIVER_SERVICE + "unload request rejected, status " + DRIVER_STATUS),
+    ("driverinit:unload_driver", "unload-setup", DRIVER_SERVICE + "unload setup failed, status " + DRIVER_STATUS),
+    ("driverinit:unload_driver", "unload-call",
+     DRIVER_SERVICE + r"calling DriverUnload \((?P<reason>host shutdown|unload request)\)\."),
+    ("driverinit:unload_driver", "unload-return", DRIVER_SERVICE + r"DriverUnload returned\."),
+    ("driverinit:unload_driver", "unload-cleanup", DRIVER_SERVICE + "unload cleanup status " + DRIVER_STATUS),
+    ("driverinit:abandon_driver", "retained", DRIVER_SERVICE + "shutdown retained image, status " + DRIVER_STATUS),
+    ("driverinit:service_handler", "host-control", r"Host received (?P<control>STOP|SHUTDOWN)\."),
+    ("driverinit:ServiceMain", "host-loop", "Host loop returned status " + DRIVER_STATUS),
+    ("driverinit:svcctl_ControlService", "scm-stop-request",
+     DRIVER_SERVICE + rf"SCM STOP request \((?P<target>driver|host), host {SCM_HOST_PID}\)\."),
+    ("driverinit:svcctl_ControlService", "scm-stop-result",
+     DRIVER_SERVICE + rf"SCM STOP result \((?P<exchange>not sent|exchange failed|reply)\), Win32 (?P<win32>{SCM_DWORD})\."),
+    ("driverinit:svcctl_SetServiceStatus", "scm-status",
+     DRIVER_SERVICE + rf"reported (?P<state>RUNNING|STOP_PENDING|STOPPED), host {SCM_HOST_PID}, "
+                      rf"Win32 (?P<win32>{SCM_DWORD}), specific (?P<specific>{SCM_DWORD})\."),
+    ("driverinit:svcctl_SetServiceStatus", "scm-shutdown",
+     DRIVER_SERVICE + rf"shared shutdown requested, host {SCM_HOST_PID}\."),
+    ("driverinit:shutdown_callback", "scm-host-stop", rf"Shared host {SCM_HOST_PID}: sending STOP\."),
+    ("driverinit:process_monitor_thread_proc", "scm-host-exit",
+     DRIVER_SERVICE + rf"host {SCM_HOST_PID} exited, SCM set STOPPED, Win32 (?P<win32>1067)\."),
+    ("driverinit:process_terminate", "scm-terminate",
+     DRIVER_SERVICE + rf"SCM termination set STOPPED, host {SCM_HOST_PID}\."),
+):
+    DRIVER_RECORDS.setdefault(record, []).append((stage, re.compile(message)))
+
+DRIVER_LABELS = {
+    "unload-rejected": "Driver unload request", "unload-setup": "Driver unload setup",
+    "unload-cleanup": "Driver unload cleanup", "retained": "Driver image retained at shutdown",
+    "host-loop": "Driver host loop",
+    "invalid": "WDF bind request",
+    "lookup": "WDF service lookup", "registration": "WDF library registration",
+    "bind": "WDF provider bind", "unbind": "WDF explicit client unbind",
+    "image": "Driver image load", "setup": "Driver entry setup", "return": "DriverEntry",
+}
+MAX_DRIVER_EVENTS = 2048
+
+
+def match_trace(header: re.Match[str], records: dict) -> Optional[Tuple[str, dict]]:
+    for stage, pattern in records.get(header['record'], ()):
+        match = pattern.fullmatch(header.string, header.end())
+        if not match:
+            continue
+        fields = match.groupdict()
+        # SCM codes are decimal DWORDs, not hexadecimal NTSTATUS values.
+        if ('win32' in fields and int(fields['win32']) > 0xffffffff or
+                'specific' in fields and int(fields['specific']) > 0xffffffff):
+            return None
+        if 'status' in fields:
+            fields['status'] = f"0x{int(fields['status'], 16):08x}"
+        return stage, fields
+    return None
+
+
+def driver_event(line: str) -> Optional[dict]:
+    if len(line) > 512:
+        return None
+    header = DRIVER_HEADER.match(line)
+    if not header or not (record := match_trace(header, DRIVER_RECORDS)):
+        return None
+    stage, fields = record
+    if 'name' in fields:
+        name = fields.pop('name')
+        fields['component' if stage == 'request' else 'service'] = (
+            name if re.fullmatch(r'[A-Za-z0-9_.-]{1,255}', name) else '[redacted]'
+        )
+    return dict(stage=stage, tid=header['tid'], pid=header['pid'], time=header['time'], **fields)
 
 
 RULES: List[Tuple[str, str, str, re.Pattern[str]]] = [
@@ -188,6 +286,10 @@ REPRODUCER_HINTS = {
     "exit-code": (
         "Correlate exit code with the last process lines in finewine/*.log and Prefix health findings."
     ),
+    "driver": (
+        "Compare the WDF request, lookup and provider results with the service's DriverEntry return. "
+        "A bind alone does not establish startup. See tests/runtime/driver-checks.sh --trace-wdf."
+    ),
     "unclassified": (
         "New or uncatalogued error signature: inspect the full surrounding lines in the referenced log "
         "and enable targeted WINEDEBUG channels (e.g. +seh,+loaddll or the failing Wine module) to isolate root cause."
@@ -201,6 +303,11 @@ UNCLASSIFIED_FATAL_RE = re.compile(
 WINE_ERR_MODULE_RE = re.compile(r":err:([a-z0-9_]+):", re.IGNORECASE)
 
 
+# LogCollector can add a 64 KiB driver excerpt plus omission markers
+# outside its 32 MiB text budget. Still bound each uncompressed member.
+MAX_BUNDLE_MEMBER = (32 << 20) + (64 << 10) + 1024
+
+
 def load_files(target: Path) -> List[Tuple[str, str]]:
     """Loads (relative_path, utf8_text) from a .zip bundle, directory, or single file."""
     entries: List[Tuple[str, str]] = []
@@ -211,7 +318,7 @@ def load_files(target: Path) -> List[Tuple[str, str]]:
                     continue
                 if info.filename.lower().endswith(".metal"):
                     continue
-                if info.file_size > 32 * 1024 * 1024:
+                if info.file_size > MAX_BUNDLE_MEMBER:
                     continue
                 try:
                     raw = zf.read(info)
@@ -224,7 +331,7 @@ def load_files(target: Path) -> List[Tuple[str, str]]:
         for path in sorted(target.rglob("*")):
             if not path.is_file() or path.suffix.lower() == ".metal":
                 continue
-            if path.stat().st_size > 32 * 1024 * 1024:
+            if path.stat().st_size > MAX_BUNDLE_MEMBER:
                 continue
             rel = path.relative_to(target).as_posix()
             try:
@@ -339,7 +446,8 @@ def extract_hang_hints(entries: Iterable[Tuple[str, str]]) -> List[str]:
     return hints
 
 
-def analyze_logs(entries: Iterable[Tuple[str, str]], limit: int = 25) -> List[Finding]:
+def analyze_logs(entries: Iterable[Tuple[str, str]], limit: int = 25, *,
+                 on_driver_event: Optional[Callable[[dict], None]] = None) -> List[Finding]:
     findings: List[Finding] = []
     seen = set()
     unclassified_count = 0
@@ -366,8 +474,24 @@ def analyze_logs(entries: Iterable[Tuple[str, str]], limit: int = 25) -> List[Fi
         program_name, timestamp = parse_launch_metadata(path)
 
         for idx, raw in enumerate(text.splitlines()):
+            # A clipped launch can have over 20,000 lines in its head alone.
+            # Keep the expensive generic rule scan bounded, not the narrow trace.
+            if ':trace:wdfldr:' in raw or ':trace:driverinit:' in raw:
+                event = driver_event(raw.strip())
+                if event:
+                    if on_driver_event is not None:
+                        on_driver_event(dict(source=path, line=idx + 1, **event))
+                    status = event.get('status')
+                    if status and int(status, 16) >= 0x80000000:
+                        label = DRIVER_LABELS[event['stage']]
+                        if 'service' in event:
+                            label += f" ({event['service']})"
+                        ids = ':'.join(x for x in (event['pid'], event['tid']) if x)
+                        record(Finding('warning', 'driver', path, f'{label} returned {status}',
+                                       f'line {idx + 1}, {ids}: {status}', program_name, timestamp))
+                continue
             if idx >= 20000:
-                break
+                continue
             line = raw.strip()
             if not line or is_benign_line(line.lower()):
                 continue
@@ -413,13 +537,6 @@ def analyze_logs(entries: Iterable[Tuple[str, str]], limit: int = 25) -> List[Fi
                         ):
                             unclassified_count += 1
 
-    findings.sort(
-        key=lambda f: (
-            0 if f.severity == "error" else 1,
-            "" if not f.timestamp else f.timestamp,
-        ),
-        reverse=False,
-    )
     # Keep errors first, and newest timestamps first within each severity
     findings.sort(
         key=lambda f: (
@@ -427,6 +544,8 @@ def analyze_logs(entries: Iterable[Tuple[str, str]], limit: int = 25) -> List[Fi
             "" if not f.timestamp else "".join(chr(255 - ord(c)) for c in f.timestamp),
             f.category,
             f.source,
+            # Keep named service failures ahead of repeated WDF retries in the same log.
+            f.category == "driver" and f.summary.startswith("WDF "),
         )
     )
     return findings[:limit]
@@ -446,6 +565,133 @@ def check_missing_patches(patch_level: Optional[int], repo_root: Path) -> List[s
     return newer
 
 
+class DriverTimeline:
+    def __init__(self) -> None:
+        self.first: List[dict] = []
+        self.last: deque[dict] = deque(maxlen=MAX_DRIVER_EVENTS - MAX_DRIVER_EVENTS // 2)
+        self.count = 0
+
+    def observe(self, event: dict) -> None:
+        self.count += 1
+        if len(self.first) < MAX_DRIVER_EVENTS // 2:
+            self.first.append(event)
+        else:
+            self.last.append(event)
+
+    def report(self, key: str = 'driver_events') -> dict:
+        omitted = self.count - len(self.first) - len(self.last)
+        return {
+            key: [*self.first, *self.last],
+            key + '_truncated': omitted > 0,
+            key + '_omitted': omitted,
+            key + '_gap_after': len(self.first) if omitted else None,
+        }
+
+
+LOADER_PATH = r'L"(?P<module>[^"\x00-\x1f]+)"'
+LOADER_ADDRESS = r'[0-9A-Fa-f]{8}(?:[0-9A-Fa-f]{8})?'  # Wine %p prints two digits per byte.
+LOADER_IMPORT = r'(?P<dependency>[^"\x00-\x1f]+) \(which is needed by ' + LOADER_PATH + r'\)'
+LOADER_STATUS = r'(?P<status>[0-9A-Fa-f]{1,8})'
+LOADER_INIT = (
+    ('process-import', re.compile('Importing dlls for ' + LOADER_PATH + ' failed, status ' + LOADER_STATUS)),
+    ('process-init', re.compile('Initializing dlls for ' + LOADER_PATH + ' failed, status ' + LOADER_STATUS)),
+    ('system-init', re.compile('Initializing system dll for ' + LOADER_PATH + ' failed, status ' + LOADER_STATUS)),
+)
+LOADER_RECORDS = {
+    'trace:loaddll:build_module': (('module-load', re.compile(
+        'Loaded ' + LOADER_PATH + ' at ' + LOADER_ADDRESS + r': (?P<kind>builtin|native)')),),
+    'trace:loaddll:build_ntdll_module': (('module-load', re.compile(
+        r'Loaded L"(?P<module>(?:[^"\x00-\x1f]*[\\/])?(?i:ntdll\.dll))" at ' + LOADER_ADDRESS + r': (?P<kind>builtin)')),),
+    'trace:loaddll:free_modref': (('module-unload', re.compile(
+        'Unloaded module ' + LOADER_PATH + r' : (?P<kind>builtin|native)')),),
+    'err:module:import_dll': (
+        ('import-missing', re.compile('Library ' + LOADER_IMPORT + ' not found')),
+        ('import-error', re.compile('Loading library ' + LOADER_IMPORT + r' failed \(error ' + LOADER_STATUS + r'\)\.')),
+    ),
+    'err:module:loader_init': LOADER_INIT,
+    'err:module:LdrInitializeThunk': LOADER_INIT,
+    'err:wineboot:start_services_process': (('scm-create', re.compile(
+        rf"Couldn't start services\.exe: error (?P<win32>{SCM_DWORD})")),),
+    'err:ntoskrnl:load_driver': (('driver-key', re.compile(
+        rf'cannot open key L"[^"\r\n]+", err=(?P<win32>{SCM_DWORD})')),),
+    'err:service:service_start_process': (('service-process', re.compile(
+        rf'failed to create process object for L"[^"\r\n]+", error = (?P<win32>{SCM_DWORD})')),),
+    'err:service:process_send_start_message': (('service-start', re.compile(
+        r'service L"[^"\r\n]+" failed to start')),),
+}
+LOADER_HEADER = re.compile(WINE_RECORD_PREFIX + r'(?P<record>' + '|'.join(map(re.escape, LOADER_RECORDS)) + r') ')
+LOADER_MODULES = {'services.exe': 'scm', 'winedevice.exe': 'driver-host', 'ntoskrnl.exe': 'kernel',
+                  'wdfldr.sys': 'wdf-loader', 'wdf01000.sys': 'wdf01000'}
+
+
+def module_category(path: str) -> str:
+    name = path.replace('\\', '/').rsplit('/', 1)[-1].lower()
+    if name in LOADER_MODULES:
+        return LOADER_MODULES[name]
+    suffix = name.rpartition('.')[2]
+    return suffix if '.' in name and suffix in ('exe', 'dll', 'sys') else 'other'
+
+
+class LoaderTimeline(DriverTimeline):
+    def __init__(self) -> None:
+        super().__init__()
+        self.loads = self.unmatched = 0
+
+    def parse(self, line: int, text: str) -> None:
+        header = LOADER_HEADER.match(text)
+        if not header:
+            return
+        if len(text) > 1024 or not (record := match_trace(header, LOADER_RECORDS)):
+            self.unmatched += 1
+            return
+        stage, fields = record
+        for key in ('module', 'dependency'):
+            if key in fields:
+                fields[key] = module_category(fields[key])
+        if 'kind' in fields:
+            self.loads += 1
+            if fields['module'] in ('dll', 'exe', 'other'):
+                return
+        self.observe(dict(line=line, stage=stage, time=header['time'], pid=header['pid'],
+                          tid=header['tid'], **fields))
+
+
+def driver_only(target: Path, *, include_loader: bool = False) -> dict:
+    """One launch log, no file names, environment, free-form samples or raw service keys."""
+    timeline = DriverTimeline()
+    loader = LoaderTimeline() if include_loader else None
+    clipped = existing_host = False
+    unmatched = 0
+    with target.open(encoding='utf-8', errors='replace') as stream:
+        for line, raw in enumerate(stream, 1):
+            text = raw.strip()
+            if text.startswith('[FineWine: the file is ') or (text.startswith('[FineWine: ') and ' bytes left out here;' in text):
+                clipped = True
+            if text == 'FineWine: Wine was already running. Driver traces may be missing or in an earlier log.':
+                existing_host = True
+            if loader is not None:
+                loader.parse(line, text)
+            if ':trace:driverinit:' not in raw and ':trace:wdfldr:' not in raw:
+                continue
+            event = driver_event(text)
+            if event:
+                timeline.observe(dict(line=line, **event))
+            else:
+                unmatched += 1
+
+    report = timeline.report()
+    # Assign aliases after clipping so discarded events cannot grow the name map.
+    names: dict[Tuple[str, str], str] = {}
+    for event in report['driver_events']:
+        for key in ('service', 'component'):
+            if key in event and event[key] != '[redacted]':
+                event[key] = names.setdefault((key, event[key]), f'{key}-{len(names) + 1}')
+    if loader is not None:
+        report.update(loader.report('loader_events'), loaddll_records=loader.loads,
+                      unmatched_loader_lines=loader.unmatched)
+    return dict(report, existing_host_note=existing_host, clipping_note=clipped, unmatched_trace_lines=unmatched)
+
+
 def triage(target: Path, repo_root: Path) -> dict:
     entries = load_files(target)
     summary_text = next(
@@ -453,7 +699,8 @@ def triage(target: Path, repo_root: Path) -> dict:
         None,
     )
     env = parse_summary(summary_text) if summary_text else {}
-    findings = analyze_logs(entries)
+    timeline = DriverTimeline()
+    findings = analyze_logs(entries, on_driver_event=timeline.observe)
     hang_hints = extract_hang_hints(entries)
     missing_patches = check_missing_patches(env.get("runtime_patch_level"), repo_root)
 
@@ -483,9 +730,33 @@ def triage(target: Path, repo_root: Path) -> dict:
         "last_run_logs": last_run_logs,
         "missing_runtime_patches": missing_patches,
         "findings": [asdict(f) for f in findings],
+        **timeline.report(),
         "hang_hints": hang_hints,
         "next_steps": next_steps,
     }
+
+
+def format_driver_events(report: dict, markdown: bool = False) -> List[str]:
+    events = report.get('driver_events', [])
+    if not events:
+        return []
+    title = 'Driver trace (observations in file order)'
+    lines = ['', ('#### ' if markdown else '') + title]
+    preview = events if len(events) <= 30 else events[:15] + events[-15:]
+    skipped = len(events) - len(preview) + report.get('driver_events_omitted', 0)
+    for index, event in enumerate(preview):
+        if index == 15 and skipped:
+            lines.append(f'  … {skipped} observations omitted from preview …')
+        ids = ':'.join(x for x in (event['pid'], event['tid']) if x)
+        fields = ' '.join(f'{k}={v}' for k, v in event.items()
+                          if k not in ('source', 'line', 'time', 'pid', 'tid', 'stage'))
+        row = f"{event['source']}:{event['line']} {ids} {event['stage']} {fields}"
+        lines.append(f'- `{row}`' if markdown else f'  {row}')
+    if report.get('driver_events_truncated'):
+        lines.append(f"JSON retains {len(events)} events; {report['driver_events_omitted']} omitted from the middle.")
+    elif skipped:
+        lines.append('Use --format json for the full event list.')
+    return lines
 
 
 def format_text(report: dict) -> str:
@@ -537,6 +808,7 @@ def format_text(report: dict) -> str:
                 f"    > {f['sample_line']}"
             )
 
+    lines += format_driver_events(report)
     hangs = report.get("hang_hints") or []
     if hangs:
         lines.append("\nHang snapshots:")
@@ -594,6 +866,7 @@ def format_markdown(report: dict) -> str:
                 f"  `{f['sample_line']}`"
             )
 
+    lines += format_driver_events(report, markdown=True)
     steps = report.get("next_steps") or []
     if steps:
         lines.append("")
@@ -611,9 +884,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("input", type=Path, help="Path to .zip bundle, extracted folder, or .log/.ips file")
     parser.add_argument(
         "--format",
-        choices=("text", "markdown", "json"),
+        choices=("text", "markdown", "json", "driver-json", "loader-json"),
         default="text",
-        help="Output format (default: text)",
+        help="Output format (default: text). driver-json aliases service and component names in one launch log. "
+             "loader-json adds image categories and selected loader errors from the same log.",
     )
     parser.add_argument(
         "--repo-root",
@@ -622,6 +896,16 @@ def main(argv: Optional[List[str]] = None) -> int:
         help="Path to FineWine repo root for runtime patch comparison",
     )
     args = parser.parse_args(argv)
+
+    if args.format in ('driver-json', 'loader-json'):
+        try:
+            if not args.input.is_file() or args.input.suffix.lower() in ('.zip', '.ips'):
+                parser.error(f'{args.format} requires one plain-text launch log')
+            report = driver_only(args.input, include_loader=args.format == 'loader-json')
+            print(json.dumps(report, indent=2))
+        except OSError:
+            parser.error('cannot read launch log')
+        return 0
 
     try:
         report = triage(args.input, args.repo_root)

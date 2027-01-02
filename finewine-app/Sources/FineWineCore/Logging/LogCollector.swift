@@ -60,7 +60,7 @@ public struct LogCollector {
     public var hangSnapshotLimit = 2
     /// Files changed longer ago than this are left out (launch logs excepted).
     public var maximumAge: TimeInterval = 14 * 24 * 3600
-    /// The most that is kept of one file: its end, and for a launch log also its start.
+    /// The ordinary byte budget per file, excluding clipping notes and opt-in driver excerpts.
     public var maximumFileSize = 32 * 1024 * 1024
     /// The checks whose findings `summary.txt` lists.
     public var health = PrefixHealth()
@@ -143,7 +143,16 @@ public struct LogCollector {
         // however long it is: with Debug logging on Wine writes which DLLs it loads there too,
         // and it would take the places of the game's logs.
         Array(allLaunchLogs(for: prefix)
-            .filter { size($0) >= 256 && Self.launchName(of: $0) != Self.shutDownName }
+            .lazy.filter { log in
+                guard Self.launchName(of: log) != Self.shutDownName else { return false }
+                let bytes = self.size(log)
+                if bytes >= 256 || (prefix.isFEXMetadataPrefix && bytes > 0) { return true }
+                guard bytes > 0 else { return false }
+                let text = self.head(of: log, bytes: 256)
+                return text.split(whereSeparator: \.isNewline).contains { line in
+                    line == PrefixService.driverTraceExistingHostNote || LogDiagnostics.isDriverTrace(line)
+                }
+            }
             .prefix(launchLogLimit))
     }
 
@@ -271,6 +280,8 @@ public struct LogCollector {
     /// The logs the prefix's programs wrote: in the `AppData` folders of its users, and in the
     /// folders of the programs FineWine knows. Newest first.
     public func programLogs(for prefix: Prefix) -> [Item] {
+        // FEX owns a separate C:. The metadata directory and its DOS links are not the guest.
+        guard !prefix.isFEXMetadataPrefix else { return [] }
         let fm = FileManager.default
         var found: [URL: String] = [:]
         let users = prefix.driveC.appendingPathComponent("users", isDirectory: true)
@@ -315,12 +326,16 @@ public struct LogCollector {
     /// Every file that goes into the collection for `prefix`, apart from the two written here.
     public func items(for prefix: Prefix) -> [Item] {
         var out = launchLogs(for: prefix).map { Item(source: $0, path: "finewine/" + $0.lastPathComponent) }
-        if prefix.metadata.steamAppID != nil {
+        if !prefix.isFEXMetadataPrefix, prefix.metadata.steamAppID != nil {
             let steam = paths.logs.appendingPathComponent("steam-tool.log")
             if FileManager.default.fileExists(atPath: steam.path) { out.append(Item(source: steam, path: "finewine/steam-tool.log")) }
         }
         out += debugFolderItems(for: prefix)
         out += layerLogs(for: prefix)
+        if prefix.isFEXMetadataPrefix {
+            // Global Wine crash reports cannot be assigned to this runner or prefix.
+            return out + hangSnapshots(for: prefix).map { Item(source: $0, path: "hang-snapshots/" + $0.lastPathComponent) }
+        }
         out += programLogs(for: prefix)
         // Streamline's, at the top of C: (PrefixSettings.streamlineLog)
         let streamline = prefix.driveC.appendingPathComponent(PrefixSettings.streamlineLogName)
@@ -382,19 +397,21 @@ public struct LogCollector {
         return decode(data).map(redacted)
     }
 
-    /// A session log too long to keep whole, cut so that what matters survives: its start, the
-    /// last lines of every process in it, and its end. A line that comes again and again (an
-    /// ended server leaves thousands of the same error behind) is kept once, with a count, so it
-    /// no longer pushes everything else out; a game that froze mid-session keeps its last lines
-    /// even when other processes went on logging long after. Nil for a file that is not UTF-8
-    /// text, which is then cut as any other.
+    /// Keeps the start, the last lines of every process, and the end of a long session log.
+    /// Repeated ordinary lines are counted instead of shown. Opt-in driver traces stay in
+    /// observation order without collapsing, with a separate allowance for the clipped middle.
+    /// Returns nil for a binary or UTF-16 log, which is then cut as any other.
     func sessionText(of handle: FileHandle, size: UInt64) -> String? {
         let headBudget = maximumFileSize / 8
         let processBudget = maximumFileSize / 4
+        let traceTitle = "\n[FineWine: driver traces from the middle of the file]\n"
+        let traceBudget = min(maximumFileSize / 8, 64 * 1024) - traceTitle.utf8.count
         let linesPerProcess = 30
         let processLimit = 200
         var head: [String] = [], headBytes = 0, headDone = false
-        var tail: [String] = [], tailStart = 0, tailBytes = 0
+        var tail: [String] = [], tailStart = 0, tailBytes = 0, firstTailLine = 0
+        var tailTraceLines = Set<Int>()
+        var middleTraces: [String] = [], traceStart = 0, traceBytes = 0, omittedTraces = 0
         var lastOfProcess: [String: [String]] = [:], processOrder: [String] = []
         var collapsed = 0, lineNumber = 0
         var previousKey: String?, repeats = 0
@@ -408,19 +425,41 @@ public struct LogCollector {
                   parts[1].allSatisfy(\.isHexDigit), parts[2].allSatisfy(\.isHexDigit) else { return (nil, String(line)) }
             return (String(parts[1]), parts[1] + ":" + parts[3])
         }
-        func keep(_ line: String, process: String?) {
+        // Only tail evictions can go here; the head and current tail already show their traces.
+        func retainMiddleTrace(_ line: String, bytes: Int) {
+            guard bytes <= traceBudget else { omittedTraces += 1; return }
+            while traceBytes + bytes > traceBudget {
+                traceBytes -= middleTraces[traceStart].utf8.count + 1
+                traceStart += 1
+                omittedTraces += 1
+            }
+            if traceStart > 0, traceStart >= middleTraces.count - traceStart {
+                middleTraces.removeFirst(traceStart); traceStart = 0
+            }
+            middleTraces.append(line); traceBytes += bytes
+        }
+        func keep(_ line: String, process: String?, isDriverTrace: Bool = false) {
             lineNumber += 1
+            let bytes = line.utf8.count + 1
             if !headDone {
-                if headBytes + line.utf8.count + 1 <= headBudget {
-                    head.append(line); headBytes += line.utf8.count + 1
+                if headBytes + bytes <= headBudget {
+                    head.append(line); headBytes += bytes
                     return
                 }
                 headDone = true
+                firstTailLine = lineNumber
             }
-            tail.append(line); tailBytes += line.utf8.count + 1
+            tail.append(line); tailBytes += bytes
+            if isDriverTrace { tailTraceLines.insert(lineNumber) }
             while tailBytes > maximumFileSize - headBudget - processBudget, tailStart < tail.count - 1 {
-                tailBytes -= tail[tailStart].utf8.count + 1
+                let evicted = tail[tailStart]
+                let evictedBytes = evicted.utf8.count + 1
+                if !tailTraceLines.isEmpty, tailTraceLines.remove(firstTailLine) != nil {
+                    retainMiddleTrace(evicted, bytes: evictedBytes)
+                }
+                tailBytes -= evictedBytes
                 tailStart += 1
+                firstTailLine += 1
             }
             if tailStart > 4096 { tail.removeFirst(tailStart); tailStart = 0 }
             guard let process else { return }
@@ -444,7 +483,21 @@ public struct LogCollector {
         }
         func take(_ data: Data) -> Bool {
             if data.contains(0) { return false }
-            let line = String(decoding: data, as: UTF8.self)
+            let line = String(decoding: data.last == 0x0D ? data.dropLast() : data, as: UTF8.self)
+            if LogDiagnostics.isDriverTrace(line[...]) {
+                flushRepeats()
+                previousKey = nil
+                keep(line, process: nil, isDriverTrace: true)
+                return true
+            }
+            // Retain creation evidence from the clipped middle using the same bounded
+            // allowance as process lines, not a second unbounded copy of the session.
+            if LogDiagnostics.Swapchain(line[...]) != nil {
+                flushRepeats()
+                previousKey = nil
+                keep(line, process: "Neptune")
+                return true
+            }
             let (process, key) = split(line[...])
             if key == previousKey { repeats += 1; return true }
             flushRepeats()
@@ -469,10 +522,10 @@ public struct LogCollector {
         flushRepeats()
 
         var out = head.joined(separator: "\n") + "\n"
-        let kept = Array(tail[tailStart...])
-        let firstTailLine = lineNumber - kept.count + 1
+        let kept = tail[tailStart...]
         out += "\n[FineWine: the file is \(size) bytes. Kept: its start, the last lines of each process, and its end"
-            + (collapsed > 0 ? "; \(collapsed) repeated lines are counted instead of shown" : "") + "]\n"
+            + (collapsed > 0 ? "; \(collapsed) repeated lines are counted instead of shown" : "")
+            + (omittedTraces > 0 ? "; \(omittedTraces) middle driver traces exceeded their allowance" : "") + "]\n"
         // every process gets the same share, filled from its last line backwards, so one chatty
         // process cannot crowd out the one that stopped
         let shown = processOrder.compactMap { process -> (String, [String])? in
@@ -496,6 +549,9 @@ public struct LogCollector {
             }
         }
         out += section
+        if traceBytes > 0 {
+            out += traceTitle + middleTraces[traceStart...].joined(separator: "\n") + "\n"
+        }
         out += "\n[FineWine: the end of the file]\n" + kept.joined(separator: "\n") + "\n"
         return redacted(out)
     }
@@ -533,7 +589,8 @@ public struct LogCollector {
     }
 
     func summary(for prefix: Prefix, runtime: WineRuntime?, appVersion: String,
-                 files: [(String, Int)], diagnostics: [LogDiagnostics.Finding] = []) -> String {
+                 files: [(String, Int)], diagnostics: [LogDiagnostics.Finding] = [],
+                 swapchains: [LogDiagnostics.Swapchain] = []) -> String {
         let stamp = ISO8601DateFormatter().string(from: now)
         var lines = [
             "FineWine log collection, \(stamp)",
@@ -566,17 +623,13 @@ public struct LogCollector {
         } else {
             lines.append("Runtime:   none found (\(prefix.metadata.runtimeID ?? "not set"))")
         }
+        let report = ReportSettings(prefix, chains: swapchains)
         lines += ["Prefix:    \(prefix.name) (\(prefix.directory.lastPathComponent))",
-                  "Graphics:  \(prefix.metadata.settings.graphicsBackend.rawValue)"
-                    + ", Direct3D 9: \(prefix.metadata.settings.direct3D9Backend.rawValue)"
-                    + ", Vulkan driver: \(prefix.metadata.settings.vulkanDriver.rawValue)"
-                    + ", Direct3D 12: \(prefix.metadata.settings.direct3D12Backend.rawValue)",
-                  "Settings:  Windows \(prefix.metadata.settings.windowsVersion.rawValue)"
-                    + ", Sync: \(prefix.metadata.settings.syncMode.rawValue)"
-                    + ", Retina: \(prefix.metadata.settings.retinaMode ? "on" : "off")"
-                    + ", MetalFX: \(prefix.metadata.settings.metalFXUpscaling ? "on" : "off")",
+                  "Graphics:  \(report.graphics)", "Settings:  \(report.settings)",
                   "Debug logging: \(prefix.metadata.settings.debugLogging ? "on" : "off")"]
-        if let runtime {
+        if let observed = report.swapchains {
+            lines.append("Swapchains created (latest launch log): \(observed)")
+        } else if let runtime {
             let choice = LaunchPlanner(runtime: runtime, prefix: prefix).vulkanChoice()
             lines.append("Vulkan in use: \(choice.driver.rawValue), Direct3D 12 in use: \(choice.direct3D12.rawValue)")
             lines += choice.notes.map { "  " + $0 }
@@ -585,7 +638,7 @@ public struct LogCollector {
         lines += prefix.metadata.programs.map { program in
             var entry = "  \(program.name): \(program.windowsPath)"
                 + (program.arguments.isEmpty ? "" : " " + program.arguments.joined(separator: " "))
-            if let exeURL = WindowsPath.macURL(for: program.windowsPath, inPrefix: prefix.directory),
+            if !prefix.isFEXMetadataPrefix, let exeURL = WindowsPath.macURL(for: program.windowsPath, inPrefix: prefix.directory),
                let profile = LogDiagnostics.executableProfile(at: exeURL) {
                 entry += " [\(profile.formatted)]"
             }
@@ -609,6 +662,16 @@ public struct LogCollector {
         lines += files.map { "  \($0.0) (\($0.1) bytes)" }
         if files.isEmpty { lines.append("  none: no logs were found for this prefix") }
         return redacted(lines.joined(separator: "\n")) + "\n"
+    }
+
+    /// Only on explicit export. Read the opt-in, fixed-name file under the runner lock;
+    /// never return a path to reopen after releasing the lock or traverse guest links.
+    func guestStreamlineLog(for prefix: Prefix, drive: DarwinFEXDrive) -> String? {
+        guard FEXProgramDraft.supports(prefix.metadata), prefix.metadata.settings.streamlineLog,
+              let data = drive.withDrive(for: prefix, { locked in
+                  try locked.directory([]).read(PrefixSettings.streamlineLogName, limit: maximumFileSize)
+              }) else { return nil }
+        return decode(data).map(redacted)
     }
 
     /// Writes the collection for `prefix` as a folder at `folder` (which must not exist).
@@ -637,6 +700,14 @@ public struct LogCollector {
                 analyzedLogs.append((path: item.path, text: text))
             }
         }
+        if let text = guestStreamlineLog(for: prefix, drive: DarwinFEXDrive()) {
+            let path = "programs/" + PrefixSettings.streamlineLogName
+            let data = Data(text.utf8)
+            try fm.createDirectory(at: folder.appendingPathComponent("programs"), withIntermediateDirectories: true)
+            try data.write(to: folder.appendingPathComponent(path))
+            written.append((path, data.count))
+            analyzedLogs.append((path: path, text: text))
+        }
         let settings = prefix.directory.appendingPathComponent(PrefixStore.metadataName)
         if let text = text(of: settings) {
             try Data(text.utf8).write(to: folder.appendingPathComponent("prefix-settings.json"))
@@ -648,7 +719,9 @@ public struct LogCollector {
             analyzedLogs.append((path: Self.unifiedLogName, text: text))
         }
         let diagnostics = LogDiagnostics.analyze(logs: analyzedLogs)
-        try Data(summary(for: prefix, runtime: runtime, appVersion: appVersion, files: written, diagnostics: diagnostics).utf8)
+        let chains = FEXProgramDraft.supports(prefix.metadata) ? LogDiagnostics.latestSwapchains(in: analyzedLogs) : []
+        try Data(summary(for: prefix, runtime: runtime, appVersion: appVersion, files: written,
+                         diagnostics: diagnostics, swapchains: chains).utf8)
             .write(to: folder.appendingPathComponent("summary.txt"))
         return ["summary.txt", "prefix-settings.json"] + written.map(\.0)
     }
@@ -674,6 +747,15 @@ public struct LogCollector {
     /// for error and warning signatures, tagging each finding with its program name and timestamp.
     public func recentDiagnosticFindings(for prefix: Prefix, launchLimit: Int = 6,
                                          programLimit: Int = 6) -> [LogDiagnostics.Finding] {
+        recentDiagnostics(for: prefix, launchLimit: launchLimit, programLimit: programLimit).findings
+    }
+
+    public struct RecentDiagnostics: Sendable {
+        public let findings: [LogDiagnostics.Finding]
+        public let swapchains: [LogDiagnostics.Swapchain]
+    }
+
+    public func recentDiagnostics(for prefix: Prefix, launchLimit: Int = 6, programLimit: Int = 6) -> RecentDiagnostics {
         var inputs: [LogDiagnostics.LogInput] = []
         for url in launchLogs(for: prefix).prefix(launchLimit) {
             if let content = text(of: url, keepStart: true) {
@@ -695,7 +777,9 @@ public struct LogCollector {
                 ))
             }
         }
-        return LogDiagnostics.analyze(inputs: inputs, limit: 25)
+        let chains = FEXProgramDraft.supports(prefix.metadata)
+            ? LogDiagnostics.latestSwapchains(in: inputs.map { ($0.path, $0.text) }) : []
+        return RecentDiagnostics(findings: LogDiagnostics.analyze(inputs: inputs, limit: 25), swapchains: chains)
     }
 
     /// Formats a redacted, GitHub-ready Markdown summary for `prefix` (hardware, displays,
@@ -710,10 +794,8 @@ public struct LogCollector {
         } else {
             runtimeLine = "none"
         }
-        let s = prefix.metadata.settings
-        let graphicsLine = "\(s.graphicsBackend.rawValue) / D3D9: \(s.direct3D9Backend.rawValue) / Vulkan: \(s.vulkanDriver.rawValue) / D3D12: \(s.direct3D12Backend.rawValue)"
-        let settingsLine = "Windows \(s.windowsVersion.rawValue), Sync: \(s.syncMode.rawValue), Retina: \(s.retinaMode ? "on" : "off"), MetalFX: \(s.metalFXUpscaling ? "on" : "off")"
-
+        let recent = recentDiagnostics(for: prefix)
+        let report = ReportSettings(prefix, chains: recent.swapchains, markdown: true)
         var lines = [
             "### FineWine Diagnostic Summary",
             "",
@@ -723,9 +805,12 @@ public struct LogCollector {
             "| macOS | `\(ProcessInfo.processInfo.operatingSystemVersionString)` |",
             "| Mac | `\(mac)` |",
             "| Runtime | `\(runtimeLine)` |",
-            "| Graphics | `\(graphicsLine)` |",
-            "| Settings | `\(settingsLine)` |",
+            "| Graphics | `\(report.graphics)` |",
+            "| Settings | `\(report.settings)` |",
         ]
+        if let observed = report.swapchains {
+            lines.append("| Swapchains created (latest launch log) | `\(observed)` |")
+        }
         let activeDisplays = displays()
         if !activeDisplays.isEmpty {
             lines.append("| Displays | \(activeDisplays.joined(separator: "; ")) |")
@@ -747,7 +832,7 @@ public struct LogCollector {
             for p in recentPrograms { lines.append("- Game log: `\(p)`") }
         }
 
-        let diagnostics = recentDiagnosticFindings(for: prefix)
+        let diagnostics = recent.findings
         lines += ["", "#### Detected errors & warnings"]
         if diagnostics.isEmpty {
             lines.append("- None detected in recent launch or game logs.")
@@ -847,6 +932,8 @@ public struct LogCollector {
     /// What goes into `macos-unified.log`, or nil when it is not wanted. Never fails: a
     /// `log show` that fails or takes too long gives a line saying so.
     func unifiedLogText(for prefix: Prefix, runtime: WineRuntime?) -> String? {
+        // Native Wine's process predicate would collect unrelated launches.
+        guard !prefix.isFEXMetadataPrefix else { return nil }
         guard let window = unifiedLogWindow(for: prefix) else {
             return prefix.metadata.settings.debugLogging ? "# log show: not run, there is no launch of this prefix to take the time from\n" : nil
         }

@@ -7,37 +7,37 @@
  * are in use (Wine's vkd3d, or vkd3d-proton behind Wine's DXGI, runtime patch 0096): three more
  * presents with the back buffer index going round, a clear and present of every back buffer,
  * ResizeBuffers (the index must restart at 0), and a second swap chain with a frame latency
- * waitable object whose handle must be signalled within a second for each of three frames.
+ * waitable object. The original handle must also signal after a rejected resize and another present.
  *
  * Arguments, for use by hand: "show" shows the two 256x256 windows without activating them
  * (the default leaves them hidden); "rate" also counts how many frames are presented in two
  * seconds at sync interval 1, without and with the waitable object, in shown windows. */
-#define COBJMACROS
-#define WIDL_C_INLINE_WRAPPERS   /* gives the C wrappers for methods that return a struct */
-#include <windows.h>
-#include <d3d12.h>
-#include <dxgi1_4.h>
-#include <stdio.h>
-#include <string.h>
+#include "d3d12-probe.h"
 
 #define CHECK(hr, what) do { if (FAILED(hr)) { printf("d3d12-clear: %s failed 0x%08lx\n", what, (unsigned long)(hr)); return 1; } } while (0)
 
-static int wait_for_gpu(ID3D12Device *device, ID3D12CommandQueue *queue)
+static HRESULT wait_for_gpu(ID3D12Device *device, ID3D12CommandQueue *queue)
 {
-    ID3D12Fence *fence = NULL;
-    HANDLE event = CreateEventW(NULL, FALSE, FALSE, NULL);
-    if (FAILED(ID3D12Device_CreateFence(device, 0, D3D12_FENCE_FLAG_NONE, &IID_ID3D12Fence, (void **)&fence))) return 0;
-    ID3D12CommandQueue_Signal(queue, fence, 1);
-    ID3D12Fence_SetEventOnCompletion(fence, 1, event);
-    DWORD w = WaitForSingleObject(event, 20000);
-    ID3D12Fence_Release(fence); CloseHandle(event);
-    return w == WAIT_OBJECT_0;
-}
-
-static void pump_messages(void)
-{
-    MSG msg;
-    while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+    ID3D12Fence *fence;
+    HANDLE event;
+    HRESULT hr = ID3D12Device_CreateFence(device, 0, D3D12_FENCE_FLAG_NONE, &IID_ID3D12Fence, (void **)&fence);
+    if (FAILED(hr)) return hr;
+    if (!(event = CreateEventW(NULL, FALSE, FALSE, NULL)))
+        hr = HRESULT_FROM_WIN32(GetLastError());
+    else
+    {
+        hr = ID3D12CommandQueue_Signal(queue, fence, 1);
+        if (SUCCEEDED(hr)) hr = ID3D12Fence_SetEventOnCompletion(fence, 1, event);
+        if (SUCCEEDED(hr))
+        {
+            DWORD wait = WaitForSingleObject(event, 20000);
+            if (wait == WAIT_FAILED) hr = HRESULT_FROM_WIN32(GetLastError());
+            else if (wait == WAIT_TIMEOUT) hr = HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+        }
+        CloseHandle(event);
+    }
+    ID3D12Fence_Release(fence);
+    return hr;
 }
 
 /* Clears the current back buffer of a swap chain on the GPU, the way a game renders a frame:
@@ -64,7 +64,7 @@ static HRESULT clear_back_buffer(ID3D12Device *device, ID3D12CommandQueue *queue
     {
         ID3D12CommandList *lists[1] = { (ID3D12CommandList *)list };
         ID3D12CommandQueue_ExecuteCommandLists(queue, 1, lists);
-        if (!wait_for_gpu(device, queue)) hr = E_FAIL;
+        hr = wait_for_gpu(device, queue);
     }
     ID3D12Resource_Release(buffer);   /* a held back buffer would make ResizeBuffers fail */
     return hr;
@@ -152,7 +152,7 @@ int main(int argc, char **argv)
     hr = ID3D12GraphicsCommandList_Close(list); CHECK(hr, "Close");
     ID3D12CommandList *lists[1] = { (ID3D12CommandList *)list };
     ID3D12CommandQueue_ExecuteCommandLists(queue, 1, lists);
-    if (!wait_for_gpu(device, queue)) { printf("d3d12-clear: the GPU did not finish\n"); return 1; }
+    hr = wait_for_gpu(device, queue); CHECK(hr, "wait for readback");
 
     unsigned char *data = NULL; D3D12_RANGE range = { 0, (SIZE_T)total };
     hr = ID3D12Resource_Map(readback, 0, &range, (void **)&data); CHECK(hr, "Map");
@@ -251,7 +251,8 @@ int main(int argc, char **argv)
     printf("resize: 320x200, back buffer index 0, cleared and presented\n");
 
     int plain_frames = rate ? count_presents(sc3, NULL) : 0;
-    wait_for_gpu(device, queue);
+    if (plain_frames < 0) { printf("d3d12-clear: plain present rate measurement failed\n"); return 1; }
+    hr = wait_for_gpu(device, queue); CHECK(hr, "wait for plain swap chain");
     IDXGISwapChain3_Release(sc3); IDXGISwapChain1_Release(swapchain);
 
     /* a swap chain with a frame latency waitable object, on a window of its own */
@@ -283,18 +284,30 @@ int main(int argc, char **argv)
     if (WaitForSingleObject(latency_handle, 1000) != WAIT_OBJECT_0)
     { printf("d3d12-clear: FAILED (the frame latency handle was not signalled after the third present)\n"); return 1; }
     printf("waitable swap chain: 3 frames, handle signalled within 1 s each (maximum frame latency %u)\n", latency);
-    /* the flag cannot be dropped by a resize */
-    hr = IDXGISwapChain3_ResizeBuffers(waitable, 0, 0, 0, DXGI_FORMAT_UNKNOWN, 0);
-    if (hr != E_INVALIDARG) { printf("d3d12-clear: FAILED (ResizeBuffers without the waitable flag returned 0x%08lx)\n", (unsigned long)hr); return 1; }
+    /* DXGI rejects dropping the waitable flag with either error. The failed resize must
+     * leave the back buffers and the original latency handle usable. */
+    hr = IDXGISwapChain3_ResizeBuffers(waitable, 0, 320, 200, DXGI_FORMAT_UNKNOWN, 0);
+    if (hr != E_INVALIDARG && hr != DXGI_ERROR_INVALID_CALL)
+    { printf("d3d12-clear: FAILED (ResizeBuffers without the waitable flag returned 0x%08lx)\n", (unsigned long)hr); return 1; }
+    hr = IDXGISwapChain3_GetDesc1(waitable, &got); CHECK(hr, "GetDesc1 (rejected resize)");
+    if (!(got.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT)
+            || got.Width != sd.Width || got.Height != sd.Height || got.BufferCount != sd.BufferCount)
+    { printf("d3d12-clear: FAILED (swap chain changed after rejected resize)\n"); return 1; }
+    hr = clear_back_buffer(device, queue, alloc, list, rtv, waitable, colours[1]); CHECK(hr, "clear after rejected resize");
+    hr = IDXGISwapChain3_Present(waitable, 1, 0); CHECK(hr, "Present after rejected resize");
+    pump_messages();
+    if (WaitForSingleObject(latency_handle, 1000) != WAIT_OBJECT_0)
+    { printf("d3d12-clear: FAILED (original latency handle did not signal after rejected resize)\n"); return 1; }
 
     if (rate)
     {
         /* the wait above took this frame's turn; hand it back by presenting once */
         hr = IDXGISwapChain3_Present(waitable, 1, 0); CHECK(hr, "Present (before rate)");
         int waitable_frames = count_presents(waitable, latency_handle);
+        if (waitable_frames < 0) { printf("d3d12-clear: waitable present rate measurement failed\n"); return 1; }
         printf("present rate: %d frames in 2 s plain, %d frames in 2 s with the waitable object\n", plain_frames, waitable_frames);
     }
-    wait_for_gpu(device, queue);
+    hr = wait_for_gpu(device, queue); CHECK(hr, "wait for waitable swap chain");
     CloseHandle(latency_handle);
     IDXGISwapChain3_Release(waitable); IDXGISwapChain1_Release(waitable1);
     printf("d3d12-clear: ok\n");

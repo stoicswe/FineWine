@@ -1,6 +1,7 @@
 import Foundation
 
-/// Reads the same Winetricks release that will run, without starting Wine to browse it.
+/// The Wine script catalog or a reviewed set of offline FEX settings.
+/// Browsing either catalog must not start Wine.
 public struct WinetricksCatalog: Sendable {
     public enum Category: String, Sendable { case dlls, fonts, settings }
     public enum Sort: Sendable { case name, publisher, year }
@@ -13,6 +14,7 @@ public struct WinetricksCatalog: Sendable {
         public let year: String
         public let manualDownload: Bool
         public fileprivate(set) var wineD3D = false
+        fileprivate(set) var fexChoice: DarwinFEXWinetricks.Choice?
         fileprivate let conflicts: [String]
         fileprivate let files: [String]
         fileprivate var family: String { String(id.prefix { $0 != "=" }) }
@@ -31,6 +33,7 @@ public struct WinetricksCatalog: Sendable {
             conflicts = (fields["conflicts"] ?? "").split(whereSeparator: \.isWhitespace).map(String.init)
             files = [fields["installed_file1"], fields["installed_exe1"]].compactMap { $0 }
                 .flatMap { $0.split(separator: "|").map(String.init) }
+            if category == .settings, id.contains("=") { setting = family }
         }
     }
 
@@ -38,6 +41,25 @@ public struct WinetricksCatalog: Sendable {
     public private(set) var installed: Set<String> = []
     private var history: Set<String> = []
     private let win64: Bool
+    public private(set) var offlineSettings = false
+    /// Matches in the last flushed guest HKCU. nil means no verified report,
+    /// never that all options have their default values.
+    public private(set) var currentSettings: Set<String>?
+
+    init(fexWineD3D: Bool, fexTheme: Bool = false) {
+        win64 = true
+        offlineSettings = true
+        verbs = DarwinFEXWinetricks.allCases.filter {
+            (!$0.wineD3D || fexWineD3D) && ($0 != .theme || fexTheme)
+        }.flatMap { family in
+            family.choices.map { choice in
+                var verb = Verb(id: choice.id, category: .settings, fields: ["title": choice.title])
+                verb.wineD3D = family.wineD3D
+                verb.fexChoice = choice
+                return verb
+            }
+        }
+    }
 
     init(script: String, prefix: Prefix) {
         win64 = CrossOverBottle.read(prefix.directory)?.is64Bit ?? true
@@ -97,7 +119,6 @@ public struct WinetricksCatalog: Sendable {
             let family = verbs[i].family
             verbs[i].wineD3D = direct3D.contains(family)
             if windowsVersions.contains(family) { verbs[i].setting = "winver" }
-            else if verbs[i].id.contains("=") { verbs[i].setting = family }
         }
         return verbs
     }
@@ -122,6 +143,20 @@ public struct WinetricksCatalog: Sendable {
         }
     }
 
+    /// The checkbox and Space key both replace previous offline choices in the
+    /// same family. Keep conflicting choices in a single gesture visible to conflict(for:).
+    public func checking(_ choices: [Verb], in selected: Set<String>) -> Set<String> {
+        var result = selected
+        if offlineSettings {
+            let settings = Set(choices.compactMap(\.setting))
+            for verb in verbs {
+                if let key = verb.setting, settings.contains(key) { result.remove(verb.id) }
+            }
+        }
+        result.formUnion(choices.map(\.id))
+        return result
+    }
+
     public func conflict(for selected: Set<String>) -> String? {
         var settings: [String: String] = [:]
         for verb in verbs where selected.contains(verb.id) {
@@ -144,12 +179,29 @@ public struct WinetricksCatalog: Sendable {
     }
 
     public func refreshed(in prefix: Prefix) async -> Self {
+        if offlineSettings {
+            return reporting(try? DarwinFEXWinetricks.read(in: prefix, caches: DarwinFEXShaderCaches()))
+        }
         var copy = self
         copy.readHistory(in: prefix)
         return copy
     }
 
+    func reporting(_ user: WineRegistryReader?) -> Self {
+        var copy = self
+        copy.currentSettings = user.map { hive in
+            Set(verbs.compactMap { $0.fexChoice?.matches(hive) == true ? $0.id : nil })
+        }
+        return copy
+    }
+
+    public func canCheck(_ verb: Verb) -> Bool {
+        !verb.manualDownload && (currentSettings != nil || verb.fexChoice?.requiresHive != true)
+    }
+
     private mutating func readHistory(in prefix: Prefix) {
+        // FEX has no host-side winetricks.log or drive_c in its metadata folder.
+        guard !offlineSettings, !prefix.metadata.looksLikeRunnerPrefix else { return }
         let log = prefix.directory.appendingPathComponent("winetricks.log")
         let text = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
         history = Set(text.split(whereSeparator: \.isWhitespace).map(String.init))

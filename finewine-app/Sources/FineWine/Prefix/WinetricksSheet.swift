@@ -21,16 +21,40 @@ struct WinetricksSheet: View {
     @State private var error: String?
     @State private var finished = false
     @State private var closed = false
+    @State private var revision: Int?
+    @State private var showingCurrent = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Winetricks").font(.headline)
+            HStack {
+                Text("Winetricks").font(.headline)
+                if let catalog, catalog.offlineSettings {
+                    Spacer()
+                    if catalog.currentSettings != nil {
+                        Toggle(isOn: $showingCurrent) {
+                            Label(l10n.tr("details.reports_card"), systemImage: "checkmark.circle.fill")
+                        }
+                        .toggleStyle(.button).help(l10n.tr("details.reports_footnote"))
+                        .disabled(installing)
+                    } else {
+                        Text(l10n.tr("runner.fex.no_registry")).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Button {
+                        self.catalog = nil
+                        finished = false
+                        attempt += 1
+                    } label: {
+                        Label(l10n.tr("runtime_dl.refresh"), systemImage: "arrow.clockwise")
+                    }
+                    .disabled(installing || model.isRunning(prefix))
+                }
+            }
             if let catalog {
                 controls.disabled(installing)
                 table(catalog).disabled(installing)
                 if let log {
                     Text(l10n.tr("runtime_regen.console_output")).font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                    WinetricksOutput(file: log, running: installing)
+                    WinetricksOutput(running: installing) { model.service.winetricksLogReader(log, in: prefix) }
                         .id(log).frame(height: 150).border(.separator)
                 }
                 footer(catalog).padding(.top, 10)
@@ -51,28 +75,42 @@ struct WinetricksSheet: View {
         .frame(minWidth: 760, idealWidth: 760, minHeight: 520, idealHeight: 600)
         .task(id: attempt) {
             error = nil
-            do { catalog = try await model.service.winetricksCatalog(in: prefix) }
-            catch { self.error = error.localizedDescription }
+            if revision == nil { revision = model.restoreRevisions[prefix.id, default: 0] }
+            do {
+                let loaded = try await model.service.winetricksCatalog(in: prefix)
+                if loaded.offlineSettings {
+                    category = .settings
+                    updateReport(loaded)
+                }
+                catalog = loaded
+            } catch { self.error = error.localizedDescription }
         }
         .onDisappear { closed = true }
     }
 
     private var controls: some View {
         HStack(spacing: 12) {
-            Picker(l10n.tr("editor.view_label"), selection: $category) {
-                Text("DLL").tag(WinetricksCatalog.Category.dlls)
-                Text(l10n.tr("winetricks.fonts")).tag(WinetricksCatalog.Category.fonts)
-                Text(l10n.tr("menu.settings")).tag(WinetricksCatalog.Category.settings)
+            if catalog?.offlineSettings == true {
+                Text(l10n.tr("winetricks.fex_detail")).font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Picker(l10n.tr("editor.view_label"), selection: $category) {
+                    Text("DLL").tag(WinetricksCatalog.Category.dlls)
+                    Text(l10n.tr("winetricks.fonts")).tag(WinetricksCatalog.Category.fonts)
+                    Text(l10n.tr("menu.settings")).tag(WinetricksCatalog.Category.settings)
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
             }
-            .pickerStyle(.segmented).labelsHidden().fixedSize()
             Spacer(minLength: 0)
             Menu {
-                Picker(sortTitle, selection: $sort) {
-                    Text(l10n.tr("winetricks.sort_name")).tag(WinetricksCatalog.Sort.name)
-                    Text(l10n.tr("winetricks.sort_publisher")).tag(WinetricksCatalog.Sort.publisher)
-                    Text(l10n.tr("winetricks.sort_year")).tag(WinetricksCatalog.Sort.year)
-                }.pickerStyle(.inline)
-                Divider()
+                if catalog?.offlineSettings != true {
+                    Picker(sortTitle, selection: $sort) {
+                        Text(l10n.tr("winetricks.sort_name")).tag(WinetricksCatalog.Sort.name)
+                        Text(l10n.tr("winetricks.sort_publisher")).tag(WinetricksCatalog.Sort.publisher)
+                        Text(l10n.tr("winetricks.sort_year")).tag(WinetricksCatalog.Sort.year)
+                    }.pickerStyle(.inline)
+                    Divider()
+                }
                 Picker(l10n.tr("config.order_label"), selection: $ascending) {
                     Text(l10n.tr("winetricks.ascending")).tag(true)
                     Text(l10n.tr("winetricks.descending")).tag(false)
@@ -103,7 +141,9 @@ struct WinetricksSheet: View {
     }
 
     private func table(_ catalog: WinetricksCatalog) -> some View {
-        let rows = catalog.rows(in: category, search: search, sort: sort, ascending: ascending)
+        let rows = catalog.rows(in: category, search: search, sort: sort, ascending: ascending).filter {
+            !showingCurrent || catalog.currentSettings?.contains($0.id) == true
+        }
         let direct3D = rows.filter(\.wineD3D)
         return List(selection: $highlighted) {
             if category == .settings {
@@ -122,9 +162,11 @@ struct WinetricksSheet: View {
         .overlay { if rows.isEmpty { NoSearchResults(search: search) } }
         .id(category)
         .onKeyPress(.space) {
-            let targets = rows.filter { highlighted.contains($0.id) && !$0.manualDownload }.map(\.id)
+            let targets = rows.filter { highlighted.contains($0.id) && catalog.canCheck($0) }
             guard !targets.isEmpty, !installing else { return .ignored }
-            if checked.isSuperset(of: targets) { checked.subtract(targets) } else { checked.formUnion(targets) }
+            let ids = targets.map(\.id)
+            if checked.isSuperset(of: ids) { checked.subtract(ids) }
+            else { checked = catalog.checking(targets, in: checked) }
             return .handled
         }
     }
@@ -133,12 +175,16 @@ struct WinetricksSheet: View {
         ForEach(rows) { verb in
             HStack(alignment: .top, spacing: 12) {
                 Toggle(isOn: Binding(get: { checked.contains(verb.id) }, set: { on in
-                    if on { checked.insert(verb.id) } else { checked.remove(verb.id) }
+                    if !on { checked.remove(verb.id) }
+                    else { checked = catalog.checking([verb], in: checked) }
                 })) {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack {
                             Text(verbatim: verb.id).fontWeight(.semibold)
-                            if catalog.installed.contains(verb.id) {
+                            if catalog.currentSettings?.contains(verb.id) == true {
+                                Label("HKCU", systemImage: "checkmark.circle.fill")
+                                    .font(.callout).foregroundStyle(.green).help(l10n.tr("details.reports_footnote"))
+                            } else if catalog.installed.contains(verb.id) {
                                 Label(l10n.tr("runtime_dl.installed"), systemImage: "checkmark.circle.fill")
                                     .font(.callout).foregroundStyle(.green)
                             } else if verb.manualDownload {
@@ -148,7 +194,7 @@ struct WinetricksSheet: View {
                         Text(verbatim: verb.title).fixedSize(horizontal: false, vertical: true)
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .toggleStyle(.checkbox).disabled(verb.manualDownload)
+                .toggleStyle(.checkbox).disabled(!catalog.canCheck(verb))
                 VStack(alignment: .trailing, spacing: 2) {
                     if !verb.publisher.isEmpty { Text(verbatim: verb.publisher) }
                     if !verb.year.isEmpty { Text(verbatim: verb.year).monospacedDigit() }
@@ -157,6 +203,11 @@ struct WinetricksSheet: View {
             }
             .padding(.vertical, 4)
         }
+    }
+
+    private func updateReport(_ catalog: WinetricksCatalog) {
+        if catalog.currentSettings == nil { showingCurrent = false }
+        checked.formIntersection(catalog.verbs.filter(catalog.canCheck).map(\.id))
     }
 
     private var closeButton: some View {
@@ -171,7 +222,7 @@ struct WinetricksSheet: View {
         return HStack(spacing: 8) {
             if installing {
                 ProgressView().controlSize(.small)
-                Text(l10n.tr("splash.installing")).foregroundStyle(.secondary)
+                Text(l10n.tr(catalog.offlineSettings ? "splash.applying_settings" : "splash.installing")).foregroundStyle(.secondary)
             } else if let message = conflict ?? error ?? (running ? l10n.tr("winetricks.running") : nil) {
                 Label(message, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange).lineLimit(2).help(message).textSelection(.enabled)
@@ -180,14 +231,21 @@ struct WinetricksSheet: View {
                 Text(l10n.tr("winetricks.selected", checked.count, names))
                     .lineLimit(1).foregroundStyle(.secondary).help(names)
             } else if finished {
-                Label(l10n.tr("winetricks.success"), systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                Label(l10n.tr(catalog.offlineSettings ? "config.settings_applied" : "winetricks.success"), systemImage: "checkmark.circle.fill").foregroundStyle(.green)
             }
             if let log, FileManager.default.fileExists(atPath: log.path) {
-                Button(l10n.tr("winetricks.log")) { NSWorkspace.shared.open(log) }.buttonStyle(.link).fixedSize()
+                Button(l10n.tr("winetricks.log")) {
+                    guard let handle = model.service.winetricksLogReader(log, in: prefix) else {
+                        error = l10n.tr("winetricks.unavailable")
+                        return
+                    }
+                    try? handle.close()
+                    NSWorkspace.shared.open(log)
+                }.buttonStyle(.link).fixedSize()
             }
             Spacer(minLength: 4)
             closeButton
-            Button(l10n.tr("winetricks.install")) { install(catalog) }
+            Button(l10n.tr(catalog.offlineSettings ? "app.apply" : "winetricks.install")) { install(catalog) }
                 .fwProminentButton().keyboardShortcut(.defaultAction)
                 .disabled(checked.isEmpty || conflict != nil || installing || running || model.busy[prefix.id] != nil)
         }
@@ -196,6 +254,10 @@ struct WinetricksSheet: View {
 
     private func install(_ catalog: WinetricksCatalog) {
         guard !installing else { return }
+        guard !catalog.offlineSettings || revision == model.restoreRevisions[prefix.id, default: 0] else {
+            error = l10n.tr("winetricks.unavailable")
+            return
+        }
         let file = model.service.logFile(for: prefix, name: "Winetricks \(UUID().uuidString.prefix(8))")
         log = file
         finished = false
@@ -205,23 +267,25 @@ struct WinetricksSheet: View {
             do {
                 try await model.installWinetricks(checked, in: prefix, log: file)
                 checked.removeAll()
+                finished = true
             } catch {
                 self.error = error.localizedDescription
             }
             if closed {
-                model.alert = AppAlert(title: "Winetricks — \(prefix.name)", message: error ?? l10n.tr("winetricks.success"))
+                model.alert = AppAlert(title: "Winetricks — \(prefix.name)", message: error ?? l10n.tr(catalog.offlineSettings ? "config.settings_applied" : "winetricks.success"))
             } else {
-                self.catalog = await catalog.refreshed(in: prefix)
+                let updated = await catalog.refreshed(in: prefix)
+                if updated.offlineSettings { updateReport(updated) }
+                self.catalog = updated
             }
-            finished = true
             installing = false
         }
     }
 }
 
 private struct WinetricksOutput: NSViewRepresentable {
-    let file: URL
     let running: Bool
+    let openLog: () -> FileHandle?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -231,7 +295,7 @@ private struct WinetricksOutput: NSViewRepresentable {
             view.isEditable = false
             view.isRichText = false
             view.textContainerInset = NSSize(width: 5, height: 5)
-            context.coordinator.follow(file, in: view)
+            context.coordinator.follow(openLog, in: view)
         }
         return scroll
     }
@@ -248,7 +312,7 @@ private struct WinetricksOutput: NSViewRepresentable {
         var running = true
         var task: Task<Void, Never>?
 
-        func follow(_ file: URL, in view: NSTextView) {
+        func follow(_ openLog: @escaping () -> FileHandle?, in view: NSTextView) {
             task = Task {
                 var handle: FileHandle?
                 defer { try? handle?.close() }
@@ -256,7 +320,7 @@ private struct WinetricksOutput: NSViewRepresentable {
                 while !Task.isCancelled {
                     // The sheet appears before the runner creates the file. After exit, drain
                     // everything written since the last refresh before stopping the reader.
-                    if handle == nil { handle = try? FileHandle(forReadingFrom: file) }
+                    if handle == nil { handle = openLog() }
                     let chunk = try? handle?.read(upToCount: 64 * 1024)
                     if let chunk { pending.append(chunk) }
                     let done = !running && chunk == nil

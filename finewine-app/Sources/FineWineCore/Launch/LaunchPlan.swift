@@ -570,15 +570,15 @@ public struct LaunchPlanner {
             .appendingPathComponent("\(program.id.uuidString).rendered")
     }
 
-    /// Whether to start the program as a game: it is a HoYoverse game or HoYoPlay (which only
-    /// starts games), it or another entry for the same executable has rendered before (it, or a
-    /// game its launcher started), or its executable imports a rendering API.
+    /// A known game or a Windows Steam game shortcut can run in Game Mode on first launch.
+    /// Otherwise, look for a rendering API import or a marker left by this executable.
     ///
     /// macOS decides whether an app is a game when it starts, so the game a launcher starts can
     /// only be in Game Mode if the launcher was started as one. A launcher's own imports say
     /// nothing, and its marker only appears once the game has rendered, too late for that launch.
     public func isGame(_ program: Program) -> Bool {
         if SteamStandIn.appID(forWindowsPath: program.windowsPath) != nil { return true }
+        if !prefix.isSteamPrefix, let id = program.windowsSteamAppID, !SteamClient.notGames.contains(id) { return true }
         let sameExecutable = prefix.metadata.programs.filter {
             $0.id != program.id && $0.windowsPath.caseInsensitiveCompare(program.windowsPath) == .orderedSame
         }
@@ -685,9 +685,7 @@ public struct LaunchPlanner {
     /// The Unreal Engine settings the game gets by itself (`GameFixes.unrealEngine`), if the
     /// prefix allows game fixes. Unlike the switches, these need nothing from the runtime.
     public func unrealEngineSettings(for program: Program) -> UnrealEngineSettings? {
-        let settings = prefix.metadata.settings
-        guard settings.gameFixes, !settings.gameFixChanges.off.contains(.unrealEngine),
-              let id = realSteamAppID(for: program) else { return nil }
+        guard UnrealPolicy(prefix.metadata.settings).gameFixes, let id = realSteamAppID(for: program) else { return nil }
         return GameFixes.fixes(forSteamAppID: id).unrealEngine
     }
 
@@ -696,18 +694,38 @@ public struct LaunchPlanner {
     public func unrealEngineEdits(for program: Program, performanceCores: Int = HostMachine.performanceCores)
         -> (project: String, set: [(name: String, value: String)], remove: [(name: String, value: String)])? {
         guard let exe = WindowsPath.macURL(for: program.windowsPath, inPrefix: prefix.directory) else { return nil }
-        let fix = unrealEngineSettings(for: program)
-        // With the fix off, what an earlier start wrote for it comes out again.
-        let unused = fix == nil ? realSteamAppID(for: program).flatMap { GameFixes.fixes(forSteamAppID: $0).unrealEngine } : nil
-        guard let project = fix?.project ?? unused?.project ?? UnrealEngineProject.name(forProgramAt: exe) else { return nil }
-        let settings = prefix.metadata.settings
-        var set = fix?.systemSettings ?? []
-        var remove = unused?.systemSettings ?? []
-        let skip = (name: Self.unrealSetupVariable, value: "0")
-        if settings.skipUnrealShaderSetup { set.append(skip) } else { remove.append(skip) }
-        let threads = (name: Self.unrealCompileThreadsVariable, value: String(max(1, performanceCores)))
-        if settings.tuneShaderCompilation { set.append(threads) } else { remove.append(threads) }
-        return (project, set, remove)
+        return UnrealPolicy(prefix.metadata.settings).edits(steamAppID: realSteamAppID(for: program),
+                                                            performanceCores: performanceCores) {
+            UnrealEngineProject.name(forProgramAt: exe)
+        }
+    }
+
+    /// Wine and FEX have different filesystem boundaries but share the same Engine.ini policy.
+    struct UnrealPolicy: Codable, Equatable, Sendable {
+        let gameFixes: Bool
+        let tuneShaderCompilation: Bool
+        let skipUnrealShaderSetup: Bool
+
+        init(_ settings: PrefixSettings) {
+            gameFixes = settings.gameFixes && !settings.gameFixChanges.off.contains(.unrealEngine)
+            tuneShaderCompilation = settings.tuneShaderCompilation
+            skipUnrealShaderSetup = settings.skipUnrealShaderSetup
+        }
+
+        typealias Edits = (project: String, set: [(name: String, value: String)], remove: [(name: String, value: String)])
+
+        func edits(steamAppID: String?, performanceCores: Int, detectProject: () throws -> String?) rethrows -> Edits? {
+            let known = steamAppID.flatMap { GameFixes.fixes(forSteamAppID: $0).unrealEngine }
+            guard let project = try known?.project ?? detectProject() else { return nil }
+            // With the fix off, take out only the values FineWine would have written.
+            var set = gameFixes ? known?.systemSettings ?? [] : []
+            var remove = gameFixes ? [] : known?.systemSettings ?? []
+            let skip = (name: LaunchPlanner.unrealSetupVariable, value: "0")
+            if skipUnrealShaderSetup { set.append(skip) } else { remove.append(skip) }
+            let threads = (name: LaunchPlanner.unrealCompileThreadsVariable, value: String(max(1, performanceCores)))
+            if tuneShaderCompilation { set.append(threads) } else { remove.append(threads) }
+            return (project, set, remove)
+        }
     }
 
     /// Unreal Engine's switch for its up-front pipeline compilation ("Setup in progress").
@@ -737,8 +755,44 @@ public struct LaunchPlanner {
 
     /// The same rule for a prefix and the runtime it uses, for where no planner is at hand.
     public static func startsWineAhead(in prefix: Prefix, runtime: WineRuntime) -> Bool {
-        prefix.metadata.settings.startWineAhead && (prefix.metadata.steamAppID ?? "").isEmpty
-            && runtime.wineserverBinary != nil
+        let settings = prefix.metadata.settings
+        // A background boot would start the service manager without the requested trace.
+        guard settings.startWineAhead, (prefix.metadata.steamAppID ?? "").isEmpty,
+              !requestsDriverTrace(in: prefix) else { return false }
+        if prefix.isFEXMetadataPrefix || runtime.isRunner {
+            // A selection is only a candidate. PrefixService checks the current runner
+            // receipt off the main thread before requesting one-shot guest initialization.
+            return FEXProgramDraft.supports(prefix.metadata) && PrefixRuntimePolicy(prefix.metadata).includes(runtime)
+        }
+        return runtime.wineserverBinary != nil
+    }
+
+    /// Whether a standalone launch opts into named driver tracing, for callers that must
+    /// keep the first Wine client for the log before building the launch plan.
+    public static func requestsDriverTrace(in prefix: Prefix, for program: Program? = nil,
+                                           commandLog: CommandLog? = nil) -> Bool {
+        let channels = program?.environment.last { $0.name == "WINEDEBUG" }?.value
+            ?? prefix.metadata.settings.wineDebugChannels
+        if program?.isCommand == true, let commandLog {
+            return requestsDriverTrace(commandLog.wineDebugChannels(appendingTo: channels))
+        }
+        return requestsDriverTrace(channels)
+    }
+
+    /// Only explicit, named requests. Wine's `all` sets defaults, not
+    /// subsequent overrides of an already named channel (ntdll/unix/debug.c).
+    static func requestsDriverTrace(_ channels: String?) -> Bool {
+        var loader = false, entry = false
+        for option in (channels ?? "").split(separator: ",") {
+            switch option {
+            case "trace+wdfldr", "+wdfldr", "wdfldr": loader = true
+            case "trace-wdfldr", "-wdfldr": loader = false
+            case "trace+driverinit", "+driverinit", "driverinit": entry = true
+            case "trace-driverinit", "-driverinit": entry = false
+            default: break
+            }
+        }
+        return loader || entry
     }
 
     /// The variables Wine's server reads when it starts, and that its programs must agree with:

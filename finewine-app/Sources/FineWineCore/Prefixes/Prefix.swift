@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// A Windows program installed in a prefix that FineWine can launch.
@@ -5,7 +6,12 @@ public struct Program: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
     public var name: String
     /// The executable as Windows sees it, e.g. `C:\Program Files\Game\Game.exe`.
-    public var windowsPath: String
+    public var windowsPath: String = "" {
+        didSet { if oldValue != windowsPath { unrealGamePath = nil } }
+    }
+    /// An explicitly selected packaged game, not another program to run.
+    /// Never infer a project from the other EXEs in a launcher's folder.
+    public var unrealGamePath: String?
     /// Extra command-line arguments, one per element.
     public var arguments: [String]
     /// Windows working directory; empty uses the executable's folder.
@@ -59,6 +65,7 @@ public struct Program: Codable, Equatable, Identifiable, Sendable {
         openGLThroughDirect3D9 = try c.decodeIfPresent(Bool.self, forKey: .openGLThroughDirect3D9) ?? false
         runnerKey = try? c.decodeIfPresent(String.self, forKey: .runnerKey)
         isCommand = try c.decodeIfPresent(Bool.self, forKey: .isCommand) ?? false
+        unrealGamePath = try? c.decodeIfPresent(String.self, forKey: .unrealGamePath)
     }
 
     /// Arguments split from a command line that had a null in it: those before the null.
@@ -135,7 +142,7 @@ public struct PrefixMetadata: Codable, Equatable, Sendable {
     }
 }
 
-/// A prefix on disk: its folder (which is the `WINEPREFIX`) and its metadata.
+/// A prefix on disk: its metadata and folder. Only local Wine uses the folder as `WINEPREFIX`.
 public struct Prefix: Equatable, Identifiable, Sendable {
     public var metadata: PrefixMetadata
     public var directory: URL
@@ -145,6 +152,11 @@ public struct Prefix: Equatable, Identifiable, Sendable {
     public var id: UUID { metadata.id }
     public var name: String { metadata.name }
     public var driveC: URL { directory.appendingPathComponent("drive_c", isDirectory: true) }
+
+    /// FEX keeps Windows files in a private UUID tree. The original local owner
+    /// is path-bound; a moved tree is bound by volume and directory identities.
+    /// A missing runner or target does not turn the folder into a portable Wine prefix.
+    public var isFEXMetadataPrefix: Bool { metadata.runtimeID == RuntimeStore.fexRunnerID }
 
     /// True once Wine has set the prefix up (wineboot has run). Wine writes `.update-timestamp`
     /// straight away; the registry files only appear when its server exits, so either counts.
@@ -173,6 +185,9 @@ public struct PrefixStore {
     /// The drives prefixes can also be kept on.
     public let drives: PrefixDriveStore
     private let fm = FileManager.default
+    // Test seam for an isolated runner HOME and a simulated capacity, never a prefix setting.
+    var fexCreationVolume: DarwinFEXCreationVolume?
+    var fexSnapshotStates: DarwinFEXShaderCaches?
 
     public init(paths: FineWinePaths, volumes: VolumeProviding = SystemVolumes()) {
         self.paths = paths
@@ -194,14 +209,14 @@ public struct PrefixStore {
         return out
     }
 
-    private static var encoder: JSONEncoder {
+    static var encoder: JSONEncoder {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
         return encoder
     }
 
-    private static var decoder: JSONDecoder {
+    static var decoder: JSONDecoder {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         return decoder
@@ -251,6 +266,22 @@ public struct PrefixStore {
         return Prefix(metadata: metadata, directory: directory)
     }
 
+    // Read just the discriminator, even when unrelated settings are too new or damaged.
+    func hasFEXMetadata(at directory: URL) -> Bool {
+        struct Identity: Decodable { let runtimeID: String? }
+        guard let data = try? Data(contentsOf: directory.appendingPathComponent(Self.metadataName)),
+              let identity = try? Self.decoder.decode(Identity.self, from: data) else { return false }
+        return identity.runtimeID == RuntimeStore.fexRunnerID
+    }
+
+    /// Check both the caller's value and the current folder before any copy, move, swap or deletion.
+    /// Services can also preflight this before stopping programs or removing shortcuts.
+    public func requireDirectoryOperation(_ prefix: Prefix) throws {
+        if prefix.isFEXMetadataPrefix || hasFEXMetadata(at: prefix.directory) {
+            throw FineWineError(tr("runner.err_wine_only", prefix.name, RuntimeStore.fexRunnerID))
+        }
+    }
+
     /// Creates the prefix folder and its metadata. Wine itself fills the folder in when
     /// `wineboot` first runs against it.
     /// `place` is this Mac or a drive FineWine knows (`PrefixDriveStore.use`); a drive must be
@@ -258,6 +289,15 @@ public struct PrefixStore {
     public func create(name: String, runtimeID: String?, profile: SettingsProfile? = nil,
                        place: PrefixPlace = .thisMac) throws -> Prefix {
         let name = try Self.validatedName(name)
+        let fex = runtimeID == RuntimeStore.fexRunnerID
+        let destination = drives.prefixesFolder(for: place)
+        // Only metadata goes to the selected folder. Check the actual Windows volume before
+        // registering a custom folder or creating anything, even on the very first launch.
+        if fex, let destination {
+            let volume = fexCreationVolume ?? DarwinFEXCreationVolume()
+            let free = try volume.freeBytes(metadataFolder: destination)
+            try Self.requireSpace(free, on: "FEX " + tr("tools.c_drive_label"))
+        }
         guard !takenNames().contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) else {
             throw FineWineError(tr("error.prefix_exists", name))
         }
@@ -265,18 +305,15 @@ public struct PrefixStore {
             try drives.addCustomFolder(url)
         }
         try paths.ensureDirectories()
-        guard let folder = drives.prefixesFolder(for: place) else {
+        guard let folder = destination else {
             let driveName = { if case .drive(let uuid) = place { return drives.drive(uuid)?.name ?? "" }; return "" }()
             throw FineWineError(tr("location.err_not_connected", driveName))
         }
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         // A new prefix is about 750 MB before anything is installed in it. On a full drive Wine
         // fails part way with errors that never mention space, so say so first.
-        if let volume = drives.volumes.volume(containing: folder), let free = volume.availableBytes,
-           free < Self.minimumFreeBytes {
-            let format = { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
-            let where_ = place == .thisMac ? tr("drive.this_mac") : volume.name
-            throw FineWineError(tr("location.err_low_space", where_, format(free), format(Self.minimumFreeBytes)))
+        if !fex, let volume = drives.volumes.volume(containing: folder), let free = volume.availableBytes {
+            try Self.requireSpace(free, on: place == .thisMac ? tr("drive.this_mac") : volume.name)
         }
         let metadata = PrefixMetadata(name: name, runtimeID: runtimeID, profileID: profile?.id,
                                       createdAt: Self.now(), settings: profile?.settings ?? PrefixSettings())
@@ -287,9 +324,46 @@ public struct PrefixStore {
         return prefix
     }
 
+    private static func requireSpace(_ free: Int64, on volume: String) throws {
+        guard free < minimumFreeBytes else { return }
+        let format = { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
+        throw FineWineError(tr("location.err_low_space", volume, format(free), format(minimumFreeBytes)))
+    }
+
     public func save(_ prefix: Prefix) throws {
+        try save(prefix, replacingFEX: nil)
+    }
+
+    /// A program picker can outlive changes to the listing. Compare the source
+    /// metadata under the same lock as the write, never before acquiring it.
+    func save(_ prefix: Prefix, replacingFEX expected: PrefixMetadata?) throws {
         let data = try Self.encoder.encode(prefix.metadata)
-        try data.write(to: prefix.directory.appendingPathComponent(Self.metadataName), options: .atomic)
+        let url = prefix.directory.appendingPathComponent(Self.metadataName)
+        guard prefix.isFEXMetadataPrefix || hasFEXMetadata(at: prefix.directory) else {
+            return try data.write(to: url, options: .atomic)
+        }
+        // The launch claim is not a metadata lock: a program can be running
+        // when a tag changes. A restore, in contrast, must preserve the exact
+        // metadata inode for rollback, including while a drive is disconnected.
+        try fexSnapshotOperation {
+            let entry = try DarwinFEXLocalDirectory(prefix.directory)
+            guard flock(entry.fd, LOCK_EX | LOCK_NB) == 0 else { throw DarwinFEXShaderCaches.Failure.busy }
+            defer { _ = flock(entry.fd, LOCK_UN) }
+            let states = try fexSnapshotStates ?? DarwinFEXShaderCaches()
+            let disk = load(directory: prefix.directory)
+            if let expected, disk?.metadata != expected { throw FineWineError(tr("error.destination_unavailable")) }
+            let id = disk.flatMap { $0.isFEXMetadataPrefix ? $0.id : nil } ?? prefix.id
+            let stateURL = try DarwinFEXPlacement.resolve(id: id, entry: prefix.directory, root: states.root).url
+            let fd = open(stateURL.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
+            if fd >= 0 {
+                defer { close(fd) }
+                var info = stat()
+                guard fstatat(fd, DarwinFEXRestoreTransaction.marker, &info, AT_SYMLINK_NOFOLLOW) != 0, errno == ENOENT else {
+                    throw FineWineError(tr("snapshot.fex_interrupted"))
+                }
+            } else if errno != ENOENT { throw DarwinFEXSnapshot.unsafe }
+            try data.write(to: url, options: .atomic)
+        }
     }
 
     /// Renames the prefix. The folder keeps its name, so paths baked into shortcuts stay valid.
@@ -299,6 +373,13 @@ public struct PrefixStore {
             throw FineWineError(tr("error.prefix_exists", name))
         }
         var renamed = prefix
+        // A stale selection must not put an old UUID, runtime or target back during a name edit.
+        if prefix.isFEXMetadataPrefix || hasFEXMetadata(at: prefix.directory) {
+            guard let saved = load(directory: prefix.directory), saved.id == prefix.id, saved.isFEXMetadataPrefix else {
+                throw FineWineError(tr("error.destination_unavailable"))
+            }
+            renamed.metadata = saved.metadata
+        }
         renamed.metadata.name = name
         try save(renamed)
         return renamed
@@ -307,10 +388,53 @@ public struct PrefixStore {
     /// Copies a prefix, Windows files included, under a new name and id, on the same drive.
     /// Programs come along without their shortcuts, which still point at the original.
     public func duplicate(_ prefix: Prefix, as newName: String) throws -> Prefix {
+        if prefix.isFEXMetadataPrefix {
+            return try duplicateFEX(prefix, as: newName)
+        }
+        try requireDirectoryOperation(prefix)
         let name = try Self.validatedName(newName)
         guard !takenNames().contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) else {
             throw FineWineError(tr("error.prefix_exists", name))
         }
+        let copy = Self.copyIdentity(of: prefix, as: name)
+        try fm.copyItem(at: prefix.directory, to: copy.directory)
+        try save(copy)
+        return copy
+    }
+
+    func duplicateFEX(_ prefix: Prefix, as newName: String, using copier: DarwinFEXDuplicate? = nil) throws -> Prefix {
+        let name = try Self.validatedName(newName)
+        let parent = prefix.directory.deletingLastPathComponent().standardizedFileURL.path
+        guard FEXProgramDraft.supports(prefix.metadata), !prefix.directory.lastPathComponent.hasPrefix("."),
+              availableFolders().contains(where: { $0.place == prefix.place && $0.folder.standardizedFileURL.path == parent })
+        else { throw FineWineError(tr("runner.fex.health_conflict")) }
+        guard !takenNames().contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) else {
+            throw FineWineError(tr("error.prefix_exists", name))
+        }
+        do {
+            let operation = try copier ?? DarwinFEXDuplicate(states: DarwinFEXShaderCaches())
+            return try operation.copy(prefix) { data in
+                // Decode the actual bytes sealed by the owner check, not a possibly
+                // stale selection or an old draft of the prefix settings.
+                var saved = prefix
+                saved.metadata = try Self.decoder.decode(PrefixMetadata.self, from: data)
+                var copy = Self.copyIdentity(of: saved, as: name)
+                copy.metadata.settings.keepFEXDownloadsInPrefix = true
+                copy.metadata.appliedSettings?.keepFEXDownloadsInPrefix = true
+                return (copy, try Self.encoder.encode(copy.metadata))
+            }
+        } catch DarwinFEXShaderCaches.Failure.busy {
+            throw FineWineError(tr("runner.fex.busy"))
+        } catch let error as FineWineError {
+            throw error
+        } catch let error as POSIXError {
+            throw FineWineError(error.localizedDescription)
+        } catch {
+            throw FineWineError(tr("runner.fex.health_untrusted"))
+        }
+    }
+
+    static func copyIdentity(of prefix: Prefix, as name: String) -> Prefix {
         var metadata = prefix.metadata
         metadata.id = UUID()
         metadata.name = name
@@ -325,10 +449,7 @@ public struct PrefixStore {
         }
         let directory = prefix.directory.deletingLastPathComponent().appendingPathComponent(
             Self.folderName(for: name, id: metadata.id), isDirectory: true)
-        try fm.copyItem(at: prefix.directory, to: directory)
-        let copy = Prefix(metadata: metadata, directory: directory, place: prefix.place)
-        try save(copy)
-        return copy
+        return Prefix(metadata: metadata, directory: directory, place: prefix.place)
     }
 
     /// Deletes the prefix folder for good. Refuses anything outside a Prefixes folder of
@@ -338,6 +459,7 @@ public struct PrefixStore {
         guard availableFolders().contains(where: { path.hasPrefix($0.folder.standardizedFileURL.path + "/") }) else {
             throw FineWineError(tr("error.prefix_outside", prefix.name))
         }
+        try requireDirectoryOperation(prefix)
         try SteamAutoCloud.withRelocatedLinks(of: prefix, to: nil) {
             try fm.removeItem(at: prefix.directory)
         }

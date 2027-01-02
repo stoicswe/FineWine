@@ -36,8 +36,8 @@ public struct PrefixService {
     public let profiles: ProfileStore
     public let shortcuts: ShortcutAppBuilder
     public let runner: ProcessRunning
-    /// Keeps Wine from being started ahead of time in a prefix while its files are copied,
-    /// moved or deleted. Shared by every copy of the service.
+    /// Keeps Wine from being started ahead of time during prefix file operations or a traced
+    /// launch. Shared by every copy of the service.
     let wineAheadGate = WineAheadGate()
 
     public init(paths: FineWinePaths, runner: ProcessRunning = SystemProcessRunner(), runtimes: RuntimeStore? = nil,
@@ -64,6 +64,7 @@ public struct PrefixService {
                 ? "“\(prefix.name)” has no runtime chosen. Pick one in its settings."
                 : "The runtime “\(prefix.name)” uses is no longer installed. Pick another in its settings.")
         }
+        try validateFEXTarget(prefix.metadata.runnerTarget, for: runtime)
         let problems = runtime.problems()
         guard problems.isEmpty else {
             throw FineWineError(tr("error.runtime_cant_use", runtime.name, problems.joined(separator: " ")))
@@ -88,6 +89,12 @@ public struct PrefixService {
 
     // MARK: Prefix lifecycle
 
+    private func validateFEXTarget(_ target: String?, for runtime: WineRuntime) throws {
+        if runtime.id == RuntimeStore.fexRunnerID, !runtime.isRunner || target != RuntimeStore.fexTarget {
+            throw FineWineError(tr("runner.fex.targets_err") + ": " + RuntimeStore.fexTarget)
+        }
+    }
+
     /// Creates a prefix, has Wine set it up, and applies its settings. If Wine fails, the
     /// half-made prefix is removed so the name can be used again.
     public func createPrefix(name: String, runtime: WineRuntime, profile: SettingsProfile? = nil,
@@ -95,14 +102,22 @@ public struct PrefixService {
                              appearance: MacAppearance? = nil,
                              runnerTarget: String? = nil,
                              progress: (@Sendable (String) -> Void)? = nil) throws -> Prefix {
+        try validateFEXTarget(runnerTarget, for: runtime)
         let problems = runtime.problems()
         guard problems.isEmpty else {
             throw FineWineError(tr("error.runtime_cant_use", runtime.name, problems.joined(separator: " ")))
+        }
+        if runtime.id == RuntimeStore.fexRunnerID {
+            let targets = try runnerTargets(for: runtime)
+            guard targets.hasSingleFEXTarget else {
+                throw FineWineError(tr("runner.fex.targets_err") + ": " + RuntimeStore.fexTarget)
+            }
         }
         var prefix = try prefixes.create(name: name, runtimeID: runtime.id, profile: profile, place: place)
         // A prefix on a runner is only FineWine's folder: its programs run in the target, which
         // is chosen afterwards (runner contract §2A.2). Wine never sets it up.
         if runtime.isRunner {
+            if runtime.id == RuntimeStore.fexRunnerID { prefix.metadata.settings.keepFEXDownloadsInPrefix = true }
             if let runnerTarget, !runnerTarget.isEmpty {
                 prefix.metadata.runnerTarget = runnerTarget
                 try prefixes.save(prefix)
@@ -197,13 +212,46 @@ public struct PrefixService {
         return (profile, updated)
     }
 
+    /// Check the saved identity, not just the caller's (possibly stale or already edited)
+    /// copy. The target is saved independently; an Apply must never set it back.
+    private func storedSettingsPolicy(for prefix: Prefix) throws -> PrefixRuntimePolicy {
+        guard let stored = prefixes.load(directory: prefix.directory), stored.id == prefix.id else {
+            throw FineWineError(tr("error.destination_unavailable"))
+        }
+        let policy = PrefixRuntimePolicy(stored.metadata)
+        guard policy == PrefixRuntimePolicy(prefix.metadata) else { throw PrefixRuntimePolicy.incompatible }
+        return policy
+    }
+
+    public func validateSettingsSelection(_ runtimeID: String?, for prefix: Prefix, in available: [WineRuntime]) throws {
+        let policy = try storedSettingsPolicy(for: prefix)
+        guard policy.allows(runtimeID, in: available) else { throw PrefixRuntimePolicy.incompatible }
+    }
+
+    /// A managed runner can have the reserved ID without speaking the Darwin FEX contract.
+    /// Resolve it again off the main thread, then re-read the prefix after the hello.
+    private func validateSettingsRuntime(_ prefix: Prefix) throws {
+        let policy = try storedSettingsPolicy(for: prefix)
+        guard policy.isFEX else { return }
+        let runtime = try runtime(for: prefix)
+        guard runtime.runnerHello?.isDarwinFEX == true else { throw PrefixRuntimePolicy.incompatible }
+        try validateSettingsSelection(runtime.id, for: prefix, in: [runtime])
+    }
+
+    /// Both the draft and the final applied-settings receipt go through this check.
+    public func saveSettings(_ prefix: Prefix) throws {
+        try validateSettingsRuntime(prefix)
+        try prefixes.save(prefix)
+    }
+
     /// Writes the prefix's settings into its registry and records them as applied.
     /// `appearance` is the Mac's current look, used when the prefix has macOS styling on.
     @discardableResult
     public func applySettings(to prefix: Prefix, appearance: MacAppearance? = nil) throws -> Prefix {
-        // A runner prefix has no registry: its settings are only stored (and Wine's are kept as
-        // they were last applied, for when it goes back to Wine).
-        if isOnRunner(prefix) { return prefix }
+        try validateSettingsRuntime(prefix)
+        // Never write a local Wine registry for a runner. FEX applies its checked
+        // settings to the separately owned guest tree at launch.
+        if prefix.metadata.runtimeID == RuntimeStore.fexRunnerID || isOnRunner(prefix) { return prefix }
         let problems = prefix.metadata.settings.validationProblems()
         guard problems.isEmpty else { throw FineWineError(problems.joined(separator: "\n")) }
 
@@ -253,7 +301,7 @@ public struct PrefixService {
         updated.metadata.appliedSettings = prefix.metadata.settings
         // Recorded whenever it was used: for the styling, or for the automatic DPI.
         if let appearance { updated.metadata.appliedAppearance = appearance }
-        try prefixes.save(updated)
+        try saveSettings(updated)
         return updated
     }
 
@@ -277,6 +325,7 @@ public struct PrefixService {
     public func deletePrefix(_ prefix: Prefix) throws {
         wineAheadGate.hold(prefix.id)
         defer { wineAheadGate.release(prefix.id) }
+        try prepareForCopy(prefix, requireIdle: false)
         if let plan = try? planner(for: prefix).killPlan() { _ = try? runner.run(plan) }
         if isOnRunner(prefix) { _ = forceShutDownOnRunner(prefix) }
         try shortcuts.removeAll(prefixID: prefix.id)
@@ -390,14 +439,18 @@ public struct PrefixService {
 
     // MARK: Programs
 
-    /// Installed programs are updated by executable; saved commands are independent entries.
+    /// Installed programs are updated by executable, except that each game started through
+    /// Windows Steam shares its executable with the client. Saved commands are independent.
     @discardableResult
     public func addProgram(_ program: Program, to prefix: Prefix) throws -> Prefix {
         var updated = prefix
-        if let index = updated.metadata.programs.firstIndex(where: {
-            $0.id == program.id || (!program.isCommand && !$0.isCommand
-                && $0.windowsPath.caseInsensitiveCompare(program.windowsPath) == .orderedSame)
-        }) {
+        let appID = program.windowsSteamAppID
+        if let index = updated.metadata.programs.firstIndex(where: { $0.id == program.id })
+            ?? updated.metadata.programs.firstIndex(where: {
+                !program.isCommand && !$0.isCommand
+                    && $0.windowsPath.caseInsensitiveCompare(program.windowsPath) == .orderedSame
+                    && $0.windowsSteamAppID == appID
+            }) {
             var merged = program
             merged.id = updated.metadata.programs[index].id
             merged.shortcutPath = updated.metadata.programs[index].shortcutPath
@@ -405,27 +458,35 @@ public struct PrefixService {
         } else {
             updated.metadata.programs.append(program)
         }
-        try prefixes.save(updated)
+        try prefixes.save(updated, replacingFEX: prefix.metadata)
         return updated
     }
 
-    /// Adds every program the installers' shortcuts point at and that isn't listed yet.
-    /// Returns the updated prefix and how many programs were new.
-    public func importDiscoveredPrograms(into prefix: Prefix) throws -> (prefix: Prefix, added: Int) {
+    /// On program exit only installer shortcuts are adopted. A user search or bottle import
+    /// also picks up games installed by Windows Steam without a shortcut.
+    public func importDiscoveredPrograms(into prefix: Prefix, includeSteamManifests: Bool = true) throws -> (prefix: Prefix, added: Int) {
         // A runner prefix's programs are listed by its runner (`runnerPrograms`), which may
         // start the VM: never done in passing.
         if isOnRunner(prefix) { return (prefix, 0) }
         // A prefix from before FineWine kept the desktop inside it has its shortcuts on the Mac desktop.
         keepDesktopInPrefix(prefix)
+        let programs = ProgramScanner.scan(prefix: prefix.directory,
+                                           includeSteamManifests: includeSteamManifests && !prefix.isSteamPrefix)
+        guard !programs.isEmpty else { return (prefix, 0) }
         var updated = prefix
         var added = 0
         // The same executable with other arguments is another program (a launcher, and the
         // launcher opened on one game).
         func key(_ path: String, _ arguments: [String]) -> String { ([path.lowercased()] + arguments).joined(separator: "\u{0}") }
         var known = Set(prefix.metadata.programs.map { key($0.windowsPath, $0.arguments) })
-        for found in ProgramScanner.scan(prefix: prefix.directory) {
+        var steamGames = Set(prefix.metadata.programs.compactMap(\.windowsSteamAppID))
+        for found in programs {
             let arguments = ProgramScanner.splitArguments(found.arguments)
-            guard known.insert(key(found.windowsPath, arguments)).inserted else { continue }
+            // A plain -applaunch entry would duplicate a game the user added options to.
+            // Shortcuts with their own options still have to match the complete arguments.
+            if arguments.count == 2, let id = WindowsSteam.appID(windowsPath: found.windowsPath, arguments: arguments) {
+                guard steamGames.insert(id).inserted else { continue }
+            } else if !known.insert(key(found.windowsPath, arguments)).inserted { continue }
             updated.metadata.programs.append(Program(
                 name: found.name, windowsPath: found.windowsPath,
                 arguments: arguments,
@@ -463,6 +524,9 @@ public struct PrefixService {
     /// a Mac app icon when the prefix's programs are, so the shortcut and the program it
     /// starts look alike in the Dock.
     public static func iconData(for program: Program, in prefix: Prefix) -> Data? {
+        if prefix.metadata.runtimeID == RuntimeStore.fexRunnerID && (program.runnerKey ?? "").isEmpty {
+            return DarwinFEXProgramIcon.data(for: program, in: prefix)
+        }
         let macStyle = prefix.metadata.settings.macStyleIcons
         if let key = program.runnerKey {
             let png = runnerIconFile(forKey: key, in: prefix)
@@ -595,6 +659,21 @@ public struct PrefixService {
         }
     }
 
+    static let driverTraceExistingHostNote = "FineWine: Wine was already running. Driver traces may be missing or in an earlier log."
+
+    /// The first Wine client owns the service manager's stderr. If another client got there
+    /// first, warn in the launch's selected log rather than restarting the existing server.
+    private func startTracingDriver(_ plan: LaunchPlan, in prefix: Prefix, log: URL, debugFolder: URL?,
+                                    onExit: @escaping @Sendable (Int32) -> Void) throws -> Int32 {
+        try withWineHeld(prefix) {
+            var plan = plan
+            if !findProcesses(prefix.directory).isEmpty {
+                plan.notes.append(Self.driverTraceExistingHostNote)
+            }
+            return try start(plan, log: log, debugFolder: debugFolder, onExit: onExit)
+        }
+    }
+
     /// The launch log's line that says where the layers' logs are.
     static func debugLoggingNote(folder: URL) -> String {
         "FineWine: debug logging is on; layer logs: \(folder.path)"
@@ -638,7 +717,8 @@ public struct PrefixService {
                        runnerEvents: (@Sendable (RunnerEvent) -> Void)? = nil,
                        onExit: @escaping @Sendable (Int32) -> Void = { _ in }) throws -> Int32 {
         if let setup = try runnerSetup(for: prefix) {
-            return try launchOnRunner(program, in: prefix, setup: setup, events: runnerEvents, onExit: onExit)
+            return try launchOnRunner(program, in: prefix, setup: setup, commandLog: commandLog,
+                                      events: runnerEvents, onExit: onExit)
         }
         // Leave names, extension lookup and environment expansion to Windows Run.
         let path = program.windowsPath
@@ -681,6 +761,14 @@ public struct PrefixService {
         }
         if let debugFolder { plan.notes.append(Self.debugLoggingNote(folder: debugFolder)) }
         prepareToStart(plan, planner: planner, in: prefix)
+        if LaunchPlanner.requestsDriverTrace(plan.environment["WINEDEBUG"]) {
+            // Spawning the game first does not guarantee it connects to Wine first. The
+            // answerer could start services.exe with stderr in its separate log instead.
+            if !program.isCommand, (try? planner.dialogAnswererPlan(for: program)) != nil {
+                plan.notes.append("FineWine: Automatic start-up dialog answers are off for driver tracing. Answer any dialogs manually.")
+            }
+            return try startTracingDriver(plan, in: prefix, log: commandLog?.file ?? log, debugFolder: debugFolder, onExit: onExit)
+        }
         if planner.startsWineAhead {
             if planner.sharesWarmServer(plan) {
                 // Wine stays ready after the program, for the next start (a game that starts
@@ -732,10 +820,20 @@ public struct PrefixService {
     /// stay `LaunchPlanner.warmSeconds` after the last program, and Wine's own background
     /// processes. Only when the prefix allows it, nothing runs in it yet, and its files are not
     /// being copied, moved or deleted (`WineAheadGate`). Returns once Wine is up, and whether it
-    /// was started.
+    /// was started. A Darwin FEX runner prepares the guest and exits instead of
+    /// retaining a Wine server across unrelated process families.
     @discardableResult
     public func startWineAhead(in prefix: Prefix) -> Bool {
         wineAheadGate.whileNotHeld(prefix.id) {
+            if prefix.isFEXMetadataPrefix {
+                guard let runtime = runnerRuntime(for: prefix),
+                      LaunchPlanner.startsWineAhead(in: prefix, runtime: runtime),
+                      RunnerProcesses.shared.pids(prefix: prefix.directory).isEmpty,
+                      let setup = try? runnerSetup(for: prefix),
+                      prefixes.load(directory: prefix.directory)?.metadata == prefix.metadata,
+                      !wineAheadGate.isHeld(prefix.id) else { return false }
+                return (try? setup.client.prepareWine(prefix: prefix.directory, target: setup.target)) == true
+            }
             guard let planner = try? planner(for: prefix), planner.startsWineAhead,
                   FileManager.default.fileExists(atPath: prefix.directory.path),
                   findProcesses(prefix.directory).isEmpty,
@@ -744,6 +842,16 @@ public struct PrefixService {
             _ = try? runner.run(boot)
             return true
         } ?? false
+    }
+
+    /// Reserve the first logged Wine launch across a permission prompt. Wait
+    /// for an in-flight warm-up off the main thread, without ending it.
+    @MainActor public func withWineAheadPaused(in prefix: Prefix, _ body: @MainActor () async throws -> Void) async rethrows {
+        let gate = wineAheadGate, id = prefix.id
+        gate.reserve(id)
+        defer { gate.release(id) }
+        await Task.detached { gate.finishInFlightStart() }.value
+        if !Task.isCancelled { try await body() }
     }
 
     /// Keeps Wine from being started ahead of time in the prefix while `body` works on its files.
@@ -758,6 +866,9 @@ public struct PrefixService {
     /// copy then has the registry as it is now. Programs that are open are left alone.
     public func duplicatePrefix(_ prefix: Prefix, as name: String) throws -> Prefix {
         try withWineHeld(prefix) {
+            // The guest state, not the metadata directory, owns the FEX launch lock.
+            if prefix.isFEXMetadataPrefix { return try prefixes.duplicate(prefix, as: name) }
+            try prepareForCopy(prefix, requireIdle: false)
             endWineStartedAhead(in: prefix)
             return try prefixes.duplicate(prefix, as: name)
         }
@@ -769,6 +880,7 @@ public struct PrefixService {
     /// Returns whether it was ended (or nothing was running).
     @discardableResult
     public func endWineStartedAhead(in prefix: Prefix) -> Bool {
+        if prefix.isFEXMetadataPrefix { return RunnerProcesses.shared.pids(prefix: prefix.directory).isEmpty }
         guard !findProcesses(prefix.directory).isEmpty else { return true }
         guard runningProgramNames(in: prefix).isEmpty else { return false }
         if let plan = try? planner(for: prefix).killPlan() { _ = try? runner.run(plan) }
@@ -804,6 +916,10 @@ public struct PrefixService {
     /// settings, and takes out what FineWine set for a setting that is now off. Returns lines
     /// for the game's log.
     func applyUnrealEngineSettings(for program: Program, planner: LaunchPlanner, in prefix: Prefix) -> [String] {
+        if let selection = UnrealEngineProject.selection(for: program, in: prefix) {
+            guard let count = try? selection.apply(in: prefix), count > 0 else { return [] }
+            return ["FineWine: updated Unreal Engine shader settings in \(count) package Engine.ini file(s)"]
+        }
         guard let edits = planner.unrealEngineEdits(for: program) else { return [] }
         UnrealEngineConfig.edit(project: edits.project, inPrefix: prefix.directory,
                                 set: edits.set, removeIfFineWines: edits.remove)
@@ -823,10 +939,8 @@ public struct PrefixService {
         var planner = try planner(for: prefix)
         let debugFolder = plannedDebugLogFolder(forLog: log, in: prefix)
         planner.debugLogFolder = debugFolder
-        var plan = try planner.plan(for: tool)
-        if let debugFolder { plan.notes.append(Self.debugLoggingNote(folder: debugFolder)) }
-        prepareToStart(plan, planner: planner, in: prefix)
-        return try start(plan, log: log, debugFolder: debugFolder, onExit: onExit)
+        return try startStandalone(planner.plan(for: tool), planner: planner, in: prefix, log: log,
+                                   debugFolder: debugFolder, onExit: onExit)
     }
 
     /// Runs an installer or any other executable from the Mac filesystem in the prefix.
@@ -834,6 +948,7 @@ public struct PrefixService {
     public func launch(executable: URL, in prefix: Prefix,
                        runnerEvents: (@Sendable (RunnerEvent) -> Void)? = nil,
                        onExit: @escaping @Sendable (Int32) -> Void = { _ in }) throws -> Int32 {
+        guard !DarwinFEXDrive.isInState(executable) else { throw FineWineError(tr("error.destination_unavailable")) }
         if let setup = try runnerSetup(for: prefix) {
             return try launchOnRunner(executable: executable, in: prefix, setup: setup, events: runnerEvents, onExit: onExit)
         }
@@ -843,9 +958,18 @@ public struct PrefixService {
         let debugFolder = plannedDebugLogFolder(forLog: log, in: prefix)
         planner.debugLogFolder = debugFolder
         refreshEmulator(in: prefix, from: planner.runtime)
-        var plan = try planner.plan(forExecutableAt: executable)
+        return try startStandalone(planner.plan(forExecutableAt: executable), planner: planner, in: prefix, log: log,
+                                   debugFolder: debugFolder, onExit: onExit)
+    }
+
+    private func startStandalone(_ plan: LaunchPlan, planner: LaunchPlanner, in prefix: Prefix, log: URL,
+                                 debugFolder: URL?, onExit: @escaping @Sendable (Int32) -> Void) throws -> Int32 {
+        var plan = plan
         if let debugFolder { plan.notes.append(Self.debugLoggingNote(folder: debugFolder)) }
         prepareToStart(plan, planner: planner, in: prefix)
+        if LaunchPlanner.requestsDriverTrace(plan.environment["WINEDEBUG"]) {
+            return try startTracingDriver(plan, in: prefix, log: log, debugFolder: debugFolder, onExit: onExit)
+        }
         return try start(plan, log: log, debugFolder: debugFolder, onExit: onExit)
     }
 

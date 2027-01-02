@@ -7,6 +7,11 @@ struct MenuBarView: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject private var l10n = LanguageManager.shared
     @Environment(\.openSettings) private var openSettings
+    @StateObject private var fexUpscaling = FEXUpscalingMenu()
+
+    private var displayTargets: [FEXUpscalingMenu.Target] {
+        model.listedPrefixes.compactMap { model.fexUpscalingTarget($0) }
+    }
     /// How tall the list of prefixes may get, as the user last set it.
     @AppStorage("MenuPanelListHeight") private var listLimit: Double = 520
     /// "grid" (every program's icon) or "list" (a card per prefix).
@@ -104,7 +109,9 @@ struct MenuBarView: View {
         .padding(14)
         .frame(width: 380)
         // no background of its own: the menu bar panel's system material shows through
+        .environmentObject(fexUpscaling)
         .onAppear { model.reload() }
+        .task(id: displayTargets) { await fexUpscaling.load(displayTargets) }
     }
 
     /// The grid's mask: opaque, with a fade at the top and bottom while icons are beyond them.
@@ -208,10 +215,13 @@ struct MenuBarView: View {
         model.prefixes.filter { model.isRunning($0) && model.busy[$0.id] == nil }
     }
 
-    /// Shut Down, Force Shut Down and Restart for every prefix that has something running:
-    /// the same actions each prefix's own menus have, applied to all of them at once.
+    /// Runners participate in both shutdown actions, but Restart uses Wine's wineboot.
     private var powerMenu: some View {
         let targets = poweredPrefixes
+        let restartTargets = targets.filter(model.canRunWineboot)
+        let mixed = !restartTargets.isEmpty && restartTargets.count != targets.count
+        let restart = l10n.tr("tools.restart_win_btn")
+        let names = restartTargets.map { LanguageManager.bidiIsolated($0.name) }.joined(separator: ", ")
         return Menu {
             Button(l10n.tr("menu.shut_down")) {
                 Task { for prefix in targets { await model.shutDown(prefix) } }
@@ -220,13 +230,14 @@ struct MenuBarView: View {
                 Self.confirmForceShutDown(targets, model: model)
             }
             Divider()
-            Button(l10n.tr("tools.restart_win_btn")) {
+            Button(mixed ? restart + " · Wine" : restart) {
                 Task {
-                    for prefix in targets {
+                    for prefix in restartTargets where model.isRunning(prefix) {
                         await model.wineboot(.restart, in: prefix, status: l10n.tr("splash.restarting_windows"))
                     }
                 }
             }
+            .disabled(restartTargets.isEmpty)
         } label: {
             HStack(spacing: 3) {
                 Image(systemName: "power")
@@ -238,8 +249,9 @@ struct MenuBarView: View {
         .fwButton()
         .fixedSize()
         .disabled(targets.isEmpty)
-        .help(l10n.tr("menu.power_help"))
-        .accessibilityLabel(l10n.tr("menu.power"))
+        .help(restartTargets.count == targets.count ? l10n.tr("menu.power_help") :
+              l10n.tr("menu.shut_down_help") + (mixed ? "\n\(restart) · \(names)" : ""))
+        .accessibilityLabel(l10n.tr(restartTargets.isEmpty ? "menu.shut_down" : "menu.power"))
     }
 
     /// Asks before ending everything in the given prefixes without asking their programs,
@@ -285,7 +297,7 @@ private struct MenuProgramGrid: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .glassCard(padding: 12)
         } else {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 8)], spacing: 12) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 8, alignment: .top)], spacing: 12) {
                 ForEach(entries, id: \.1.id) { prefix, program in
                     Button {
                         model.launch(program, in: prefix)
@@ -315,6 +327,7 @@ private struct MenuProgramGrid: View {
                         Button(l10n.tr("menu.configure_prefix")) { model.show(prefixID: prefix.id, section: "configuration") }
                         if model.isRunning(prefix) {
                             Divider()
+                            if prefix.isFEXMetadataPrefix { FEXUpscalingButton(prefix: prefix, inMenu: true) }
                             Button(l10n.tr("menu.shut_down")) { Task { await model.shutDown(prefix) } }
                         }
                     }
@@ -353,8 +366,10 @@ private struct MenuPrefixCard: View {
                     .fixedSize()
                     .help(l10n.tr("menu.shut_down_help"))
                 }
-                if model.busy[prefix.id] == nil, model.isRunning(prefix),
-                   model.runtime(for: prefix)?.supports(.upscaling) ?? true {
+                if prefix.isFEXMetadataPrefix {
+                    FEXUpscalingButton(prefix: prefix, inMenu: false)
+                } else if model.busy[prefix.id] == nil, model.isRunning(prefix),
+                          model.runtime(for: prefix)?.supports(.upscaling) ?? true {
                     // MetalFX upscaling, switched while the prefix runs
                     Button {
                         model.toggleUpscaling(prefix)
@@ -429,6 +444,35 @@ private struct UpdateBanner: View {
             }
             .buttonStyle(.plain)
             .glassCard(padding: 12)
+        }
+    }
+}
+
+private struct FEXUpscalingButton: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var controls: FEXUpscalingMenu
+    @ObservedObject private var l10n = LanguageManager.shared
+    let prefix: Prefix
+    let inMenu: Bool
+
+    var body: some View {
+        if let shown = controls.readings[prefix.id], let target = model.fexUpscalingTarget(prefix) {
+            let label = l10n.tr("config.metalfx_upscale_title")
+            let toggle = { Task { await controls.toggle(shown, target: target) } }
+            Group {
+                if inMenu {
+                    Toggle(label, isOn: Binding(get: { shown.enabled }, set: { _ in _ = toggle() }))
+                } else {
+                    Button { _ = toggle() } label: {
+                        Image(systemName: shown.enabled ? "sparkles.rectangle.stack.fill" : "sparkles.rectangle.stack")
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(shown.enabled ? Color.accentColor : Color.secondary)
+                    .accessibilityLabel(label)
+                }
+            }
+            .disabled(controls.pending.contains(prefix.id))
+            .help(l10n.tr(shown.enabled ? "menu.upscaling_on_help" : "menu.upscaling_off_help"))
         }
     }
 }

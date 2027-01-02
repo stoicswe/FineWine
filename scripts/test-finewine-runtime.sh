@@ -4,6 +4,8 @@
 # Checks, in a throwaway prefix, that the runtime:
 #   1. creates a prefix (wineboot)
 #   2. runs a Windows console program and returns its output
+#   2a. tests driver registration, WDF, processor broadcasts, guarded mutexes, host shutdown, modules, device interface notifications, pending PnP starts, opens, file lifetime, IRP metadata, completion and cancellation
+#       (tests/runtime/driver-checks.sh)
 #   3. lets a program generate code and run it (tests/runtime/jit.c)
 #   4. runs x64 programs through FEX (tests/runtime/x64-hello.c, x64-stress.c), if FEX is installed
 #   4a. creates 300 x64 threads that stay alive, quickly (tests/runtime/threads.c)
@@ -16,10 +18,16 @@
 #      (tests/runtime/mem-reset.c, mem-reset.sh)
 #   4c2. enforces 4K no-access pages of a program's image inside 16K host pages
 #      (tests/runtime/precise-pages.c)
+#   4c3. keeps the footprint low after reading reset zero pages, handles repeated resets
+#      and preserves mixed pages, write tracking and shared views (tests/runtime/mem-reset-pages.c)
 #   4d. never runs x86 code in its old form after a program rewrote it without notice
 #      (tests/runtime/code-rewrite-silent.c)
+#   4d1. checks that reads, frees and remaps invalidate cached code on two threads
+#      on x64 and 32-bit Windows (tests/runtime/fex-data-reads.c)
 #   4e. with FINEWINE_TEST_VCRUNTIME140=/path/to/vcruntime140.dll, loads Wine's msvcp140 with
 #      Microsoft's local x64 vcruntime140 in a separate prefix (tests/runtime/mixed-vcruntime.sh)
+#   4f. catches and rethrows x64 Microsoft C++ exceptions, including FH4 frames with BBT flags
+#   4g. checks x64 system call dispatch and shared-page faults (tests/runtime/arm64ec-dispatch.c)
 #   5. creates a Vulkan device and renders with Direct3D 12, both through MoltenVK, from ARM64 and
 #      x64, with and without DXMT selected (tests/runtime/vulkan-device.c, d3d12-clear.c)
 #   5a. builds acceleration structures (in command buffers and on the host), compacts, serializes
@@ -32,7 +40,9 @@
 #   5d. checks the pieces of macOS Game Mode: the game loader, and that rendering programs are
 #      recognised (whether macOS turns Game Mode on needs a full-screen game, and is not checked)
 #   5b. renders with Direct3D 11 through DXMT, from ARM64 and from x64 (tests/runtime/d3d11-clear.c),
-#      if DXMT is installed
+#      if DXMT is installed, including live alpha changes on local and remote layered hosts
+#      and a cross-process child's position, size, visibility and lifetime.
+#      Check WebView2's embedded browser arguments with a stub engine (webview-flags.c).
 #   6. repairs TEB accesses made through x18 (tests/runtime/arm64-x18.c)
 #      and lets a fault on a thread Wine did not create crash the process instead of hanging it
 #      (tests/runtime/native-thread-fault.c)
@@ -44,7 +54,9 @@
 #      (tests/runtime/retina-start.c)
 #   6c. with FINEWINE_TEST_ACTIVATE=1 (it switches apps three times): switching to a program does
 #      not make Wine read the displays again when they have not changed (tests/runtime/idle-window.c)
-#   6d. with KosmicKrisp in the runtime and on macOS 26 or later: a Vulkan device and a window
+#   6d. with KosmicKrisp in the runtime and on macOS 26 or later: the live memory budget and
+#      host port references (tests/kosmickrisp/memory-budget.c, optional KK_VULKAN_INCLUDE
+#      for the headers), a Vulkan device and a window
 #      through KosmicKrisp, the fall back to MoltenVK, Direct3D 12 through Wine's vkd3d on it, and,
 #      with vkd3d-proton in the runtime, what that offers, renders and presents on KosmicKrisp, and
 #      whether its minimum and maximum filtering samplers reduce and ExecuteIndirect changes state
@@ -158,6 +170,31 @@ else
   fail "could not build tests/runtime/arm64-x18.c"; tail -n 3 "$WORK/x18-build.log"
 fi
 
+# Keep the driver services out of the prefix used by the application probes.
+if bash "$REPO/tests/runtime/driver-checks.sh" "$RT" "$SRC" "$OBJ" >"$WORK/drivers.log" 2>&1; then
+  pass "driver registration and object extensions, WDF binding and shutdown, modules, thread affinity, broadcasts, guarded mutexes, MDLs, device stacks, interface lists and notifications, pending PnP starts, IRP completion and owner lifetime, activity IDs, wake marks, WMI provider IDs, named opens, deferred release, HTTP/HID cancellation and AVL tables"
+else
+  fail "driver compatibility tests"; tail -n 20 "$WORK/drivers.log"
+fi
+
+if bash "$REPO/tests/runtime/multihost-checks.sh" "$RT" "$SRC" "$OBJ" --trace-service-api --notify-lifecycle --notify-image >"$WORK/multihost.log" 2>&1; then
+  pass "SCM API results, inter-host process, thread and image callbacks, reentrant I/O and last-host shutdown"
+else
+  fail "multi-host driver status"; tail -n 20 "$WORK/multihost.log"
+fi
+
+if bash "$REPO/tests/runtime/process-snapshot-checks.sh" "$RT" "$SRC" "$OBJ" >"$WORK/process-snapshot.log" 2>&1; then
+  pass "process snapshot identity and thread lifetime across child exit; separate process machine query"
+else
+  fail "process snapshot"; tail -n 10 "$WORK/process-snapshot.log"
+fi
+
+if bash "$REPO/tests/runtime/service-notification-checks.sh" "$RT" "$SRC" "$OBJ" >"$WORK/notification.log" 2>&1; then
+  pass "service notification comparisons are opt-in and reject inaccessible or ambiguous input"
+else
+  fail "service notification diagnostic"; tail -n 12 "$WORK/notification.log"
+fi
+
 # A fault on a thread Wine did not create (the Cocoa main thread; the threads macOS starts for
 # GCD, Metal and Core Audio) crashes the process with a crash report instead of leaving it
 # spinning at full CPU (runtime patch 0101). A library put into a console program writes to
@@ -192,9 +229,79 @@ else
   echo "  - mixed VC++ check skipped: set FINEWINE_TEST_VCRUNTIME140 to Microsoft's local x64 vcruntime140.dll"
 fi
 
-# x64 programs, translated by FEX. Needs FEX in the runtime (scripts/build-fex.sh) and the
-# llvm-mingw compiler it downloads, to build the two x64 test programs.
+# The Microsoft C++ ABI test uses Clang and Wine headers, not MinGW's exception runtime.
+if [ ! -f "$RT/lib/wine/aarch64-windows/xtajit64.dll.winestub" ]; then
+  echo "  - Microsoft C++ exception check skipped: FEX is not installed"
+elif ! command -v clang >/dev/null || ! command -v llvm-readobj >/dev/null ||
+     ! command -v llvm-dlltool >/dev/null || ! command -v lld-link >/dev/null; then
+  echo "  - Microsoft C++ exception check skipped: needs clang, llvm-readobj, llvm-dlltool and lld-link"
+elif ! bash "$REPO/tests/runtime/build-msvc-exceptions.sh" "$SRC" "$WORK/msvc" >"$WORK/msvc-build.log" 2>&1; then
+  fail "could not build the x64 Microsoft C++ exception tests"; tail -n 8 "$WORK/msvc-build.log"
+else
+  for probe in msvc-exceptions fh4-vcruntime fh4-ucrtbase; do
+    case "$probe" in
+      msvc-exceptions) marker='msvc-exceptions: ok'; debug=-all ;;
+      fh4-*) marker='msvc-fh4: ok'; debug=-all,trace+seh ;;
+    esac
+    out=$(WINEDEBUG="$debug" WINEDLLOVERRIDES="$WINEDLLOVERRIDES;msvcp140,vcruntime140,vcruntime140_1,ucrtbase=b" \
+      perl -e 'alarm 30; exec @ARGV or die $!' "$RT/bin/wine" "$WORK/msvc/$probe.exe" </dev/null 2>"$WORK/$probe.log")
+    st=$?
+    if [ "$st" != 0 ] || [ "$out" != "$marker" ]; then
+      fail "$probe (exit $st): '$out'"; tail -n 8 "$WORK/$probe.log"
+    # Catching alone cannot distinguish a decoded field from one skipped by length.
+    elif [ "$probe" != msvc-exceptions ] &&
+         { ! grep -aq 'basic block transformations flags: 0x1$' "$WORK/$probe.log" ||
+           ! grep -aq 'basic block transformations flags: 0x92345678$' "$WORK/$probe.log"; }; then
+      fail "$probe: incorrect or missing FH4 BBT values in the SEH trace"
+    else
+      pass "x64 Microsoft C++ exceptions on two threads: $probe"
+    fi
+  done
+fi
+
+# Run the repeated-reset and readback probe even without the paired LLVM toolchain.
 MINGW="$REPO/build/llvm-mingw/bin/x86_64-w64-mingw32-clang"
+reset_cc="$MINGW"
+[ -x "$reset_cc" ] || reset_cc="$(command -v x86_64-w64-mingw32-gcc || :)"
+if [ -f "$RT/lib/wine/aarch64-windows/xtajit64.dll.winestub" ] && [ -x "$reset_cc" ]; then
+  if "$reset_cc" -O1 -o "$WORK/mem-reset-pages.exe" "$REPO/tests/runtime/mem-reset-pages.c" >"$WORK/mem-reset-pages-build.log" 2>&1 \
+     && /usr/bin/clang -O1 -o "$WORK/mem-reset-pages" "$REPO/tests/runtime/mem-reset-pages.c" >>"$WORK/mem-reset-pages-build.log" 2>&1; then
+    for zero in 0 1; do
+      if FINEWINE_ZERO_PAGES=$zero "$WORK/mem-reset-pages" "$RT/bin/wine" "$WORK/mem-reset-pages.exe" >"$WORK/mem-reset-pages-$zero.log" 2>&1; then
+        pass "x64: repeated MEM_RESET drops dirty pages (zero pages=$zero)"
+      else
+        fail "x64: repeated MEM_RESET (zero pages=$zero)"; tail -n 8 "$WORK/mem-reset-pages-$zero.log"
+      fi
+    done
+  else
+    fail "could not build tests/runtime/mem-reset-pages.c"; tail -n 3 "$WORK/mem-reset-pages-build.log"
+  fi
+else
+  echo "  - repeated MEM_RESET skipped: needs FEX and an x64 MinGW compiler"
+fi
+
+# Without inline instruction checks a stale translation cannot be hidden by
+# re-reading the original code. Keep each mode local to the Wine process.
+check_fex_data_reads() {
+  local arch="$1" cc="$2" target="$WORK/fex-data-reads-$1" smc log out st
+  if ! "$cc" -O2 -Wl,--nxcompat -o "$target.exe" "$REPO/tests/runtime/fex-data-reads.c" >"$target-build.log" 2>&1; then
+    fail "could not build tests/runtime/fex-data-reads.c for $arch"; tail -n 3 "$target-build.log"
+    return
+  fi
+  for smc in default none; do
+    log="$target-$smc.log"
+    out="$(if [ "$smc" = none ]; then export FEX_SMCCHECKS=none; else unset FEX_SMCCHECKS; fi
+           perl -e 'alarm 30; exec @ARGV or die $!' "$RT/bin/wine" "$target.exe" </dev/null 2>"$log" | tr -d '\r')"
+    st=$?
+    if [ "$st" = 0 ] && [ "$out" = "fex-data-reads: ok" ]; then
+      pass "$arch: reads, frees and remaps invalidate cached code on both threads ($smc SMC)"
+    else
+      fail "$arch: file and view invalidation ($smc SMC) exited $st: $out"; tail -n 5 "$log"
+    fi
+  done
+}
+
+# Other x64 programs translated by FEX need the llvm-mingw toolchain from scripts/build-fex.sh.
 if [ ! -f "$RT/lib/wine/aarch64-windows/xtajit64.dll.winestub" ]; then
   echo "  - x64 checks skipped: FEX is not installed in this runtime (scripts/build-fex.sh all)"
 elif [ ! -x "$MINGW" ]; then
@@ -268,6 +375,17 @@ else
   else
     fail "could not build tests/runtime/suspend-spin.c"; tail -n 3 "$WORK/suspend-spin-build.log"
   fi
+  # Check both the live shared page and the original guest fault addresses.
+  if "$MINGW" -O2 -o "$WORK/arm64ec-dispatch.exe" "$REPO/tests/runtime/arm64ec-dispatch.c" >"$WORK/arm64ec-dispatch-build.log" 2>&1; then
+    out="$(perl -e 'alarm 30; exec @ARGV or die $!' "$RT/bin/wine" "$WORK/arm64ec-dispatch.exe" </dev/null 2>"$WORK/arm64ec-dispatch.log" | tr -d '\r')"
+    case "$?|$out" in
+      "0|arm64ec-dispatch: ok") pass "x64: ARM64EC dispatch, shared-page query and protection faults" ;;
+      $'0|arm64ec-dispatch: legacy runtime\narm64ec-dispatch: ok') pass "x64: ARM64EC dispatch and protection faults (legacy runtime)" ;;
+      *) fail "x64 ARM64EC dispatch: $out"; tail -n 5 "$WORK/arm64ec-dispatch.log" ;;
+    esac
+  else
+    fail "could not build tests/runtime/arm64ec-dispatch.c"; tail -n 3 "$WORK/arm64ec-dispatch-build.log"
+  fi
   # Reuse private and mapped code addresses, and enforce the permissions seen by the guest.
   if "$MINGW" -O1 -o "$WORK/code-remap.exe" "$REPO/tests/runtime/code-remap.c" >"$WORK/code-remap-build.log" 2>&1; then
     out="$("$RT/bin/wine" "$WORK/code-remap.exe" --checked-reads </dev/null 2>"$WORK/checked-reads.log" | tr -d '\r' | tail -n 1)"
@@ -289,6 +407,7 @@ else
   else
     fail "could not build tests/runtime/code-remap.c"; tail -n 3 "$WORK/code-remap-build.log"
   fi
+  check_fex_data_reads x64 "$MINGW"
   # An instruction that begins in executable memory and runs into a page that is not must name
   # that page in its access violation, as Windows does: protectors decrypt the page it names.
   # FEX named the instruction's start when the decode stopped early, and Silver Palace faulted on
@@ -496,6 +615,13 @@ else
   for arch in aarch64 x86_64 i686; do
     cc="$REPO/build/llvm-mingw/bin/$arch-w64-mingw32-clang"
     if [ "$arch" = i686 ] && [ ! -x "$cc" ]; then continue; fi
+    exe="$WORK/richedit-utf8-$arch.exe"
+    if "$cc" -O1 -o "$exe" "$REPO/tests/runtime/richedit-utf8.c" -luser32 >"$WORK/richedit-utf8.log" 2>&1 \
+       && "$RT/bin/wine" "$exe" </dev/null >>"$WORK/richedit-utf8.log" 2>&1; then
+      pass "$arch: RichEdit reads UTF-8 RTF selections, escaped bytes and legacy text"
+    else
+      fail "$arch: RichEdit RTF encodings"; tail -n 6 "$WORK/richedit-utf8.log"
+    fi
     exe="$WORK/heap-lfh-$arch.exe"
     if "$cc" -O1 -o "$exe" "$REPO/tests/runtime/heap-lfh.c" >"$WORK/heap-lfh.log" 2>&1 \
        && (unset WINE_HEAP_DELAY_FREE; "$RT/bin/wine" "$exe") </dev/null >>"$WORK/heap-lfh.log" 2>&1 \
@@ -893,12 +1019,12 @@ else
   else
     fail "could not build tests/runtime/cred-enumerate.c"; tail -n 3 "$WORK/cred-enumerate-build.log"
   fi
-  # Functions games and launchers ask for (runtime patch 0065), x64 and 32-bit.
+  # Functions games and launchers ask for (runtime patches 0065 and 0222), x64 and 32-bit.
   if "$MINGW" -O1 -o "$WORK/missing-functions.exe" "$REPO/tests/runtime/missing-functions.c" -lcfgmgr32 >"$WORK/missing-functions-build.log" 2>&1 \
      && "$REPO/build/llvm-mingw/bin/i686-w64-mingw32-clang" -O1 -o "$WORK/missing-functions32.exe" "$REPO/tests/runtime/missing-functions.c" -lcfgmgr32 >>"$WORK/missing-functions-build.log" 2>&1; then
     a="$("$RT/bin/wine" "$WORK/missing-functions.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
     b="$("$RT/bin/wine" "$WORK/missing-functions32.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
-    case "$a|$b" in "missing-functions: ok "*"|missing-functions: ok "*) pass "SetThreadIdealProcessorEx, FindPackagesByPackageFamily, GetPointerDevice and CM_DRP_ENUMERATOR_NAME answer as on Windows" ;;
+    case "$a|$b" in "missing-functions: ok "*"|missing-functions: ok "*) pass "thread profiling, ideal processor, package lookup, pointer devices and device enumerator names" ;;
       *) fail "missing functions: x64: '$a'; 32-bit: '$b'" ;; esac
   else
     fail "could not build tests/runtime/missing-functions.c"; tail -n 3 "$WORK/missing-functions-build.log"
@@ -980,11 +1106,13 @@ else
   # modules that asked for them, and totals with its footprint every five seconds (patch 0034).
   if "$MINGW" -O1 -o "$WORK/memtrace.exe" "$REPO/tests/runtime/memtrace.c" >"$WORK/memtrace-build.log" 2>&1; then
     mkdir -p "$WORK/memtrace"
-    out="$(FINEWINE_MEMORY_TRACE="$WORK/memtrace" "$RT/bin/wine" "$WORK/memtrace.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+    out="$(FINEWINE_ZERO_PAGES=1 FINEWINE_MEMORY_TRACE="$WORK/memtrace" \
+           "$RT/bin/wine" "$WORK/memtrace.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
     mlog="$(ls "$WORK/memtrace"/memtrace-*.log 2>/dev/null | head -n 1)"
     missing=""
     for want in 'reserve+commit .*size=32.00 .*callers: .*memtrace.exe' 'reset .*size=32.00' 'decommit .*size=32.00' \
-                'release .*size=32.00' 'map .*size=16.00' 'unmap .*size=16.00' 'totals footprint=[1-9].* decommit-kept=[0-9]'; do
+                'release .*size=32.00' 'map .*size=16.00' 'unmap .*size=16.00' 'totals footprint=[1-9].* decommit-kept=[0-9]' \
+                'reset-remapped=33\.00'; do
       [ -n "$mlog" ] && [ "$(grep -c -e "$want" "$mlog")" -ge 1 ] || missing="$missing [$want]"
     done
     quiet="$("$RT/bin/wine" "$WORK/memtrace.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
@@ -1058,6 +1186,27 @@ else
     else fail "Chromium graphics switches"; fi
   else
     fail "could not build tests/runtime/chromium.c"; tail -n 3 "$WORK/engine-build.log"
+  fi
+  # WebView2: the engine and the embedded-browser switch are both required.
+  if mkdir -p "$WORK/webview" && "$MINGW" -O1 -DENGINE_STUB -shared -o "$WORK/webview/msedge_elf.dll" \
+       -Wl,--out-implib,"$WORK/webview/engine.a" "$REPO/tests/runtime/webview-flags.c" >"$WORK/webview-build.log" 2>&1 \
+     && "$MINGW" -O1 -o "$WORK/webview/browser.exe" "$REPO/tests/runtime/webview-flags.c" "$WORK/webview/engine.a" >>"$WORK/webview-build.log" 2>&1; then
+    if (cd "$WORK/webview" || exit 1
+        export FINEWINE_CHROMIUM_FLAGS=
+        embedded=--embedded-browser-webview=1
+        fallback=ForceSWDCompWhenDCompFallbackRequired
+        browser(){ "$RT/bin/wine" browser.exe "$@"; }
+        browser plain && browser plain --embedded-browser-webview=10 &&
+        browser plain "--label=not a switch $embedded" && browser plain "$embedded" --type=renderer &&
+        browser "$fallback" "$embedded" && browser "$fallback" "$embedded" --disable-features= &&
+        browser "$fallback,Alpha,Beta" "$embedded" --disable-features=Alpha,Beta --in-process-gpu &&
+        browser "Alpha,$fallback" "$embedded" "--disable-features=Alpha,$fallback" &&
+        FINEWINE_CHROMIUM_FLAGS=none browser plain "$embedded" &&
+        FINEWINE_CHROMIUM_FLAGS=--use-angle=gl browser override "$embedded") </dev/null; then
+      pass "WebView2 keeps its feature list, GPU composition, child arguments and user overrides"
+    else fail "WebView2 graphics switches"; fi
+  else
+    fail "could not build tests/runtime/webview-flags.c"; tail -n 3 "$WORK/webview-build.log"
   fi
   # The stand-in for the Steam client: a program started through it finds Steam "running".
   STEAM="$RT/share/finewine/steam/steam.exe"
@@ -1206,8 +1355,8 @@ fi
 MINGWX="$REPO/build/llvm-mingw/bin/x86_64-w64-mingw32-clang"
 if [ ! -f "$RT/lib/dxmt/aarch64-windows/d3d11.dll" ] && [ ! -d "$RT/lib/dxmt" ]; then
   echo "  - Direct3D 11 window check skipped: DXMT is not in this runtime"
-elif "$MINGWA" -O1 -o "$WORK/d3dwin-arm64.exe" "$REPO/tests/runtime/d3d11-window.c" -ld3d11 -ldxgi -ldxguid -luuid >"$WORK/d3dwin-build.log" 2>&1 \
-     && "$MINGWX" -O1 -o "$WORK/d3dwin-x64.exe" "$REPO/tests/runtime/d3d11-window.c" -ld3d11 -ldxgi -ldxguid -luuid >>"$WORK/d3dwin-build.log" 2>&1; then
+elif "$MINGWA" -O1 -o "$WORK/d3dwin-arm64.exe" "$REPO/tests/runtime/d3d11-window.c" -ld3d11 -ldxgi -ldxguid -luuid -lgdi32 >"$WORK/d3dwin-build.log" 2>&1 \
+     && "$MINGWX" -O1 -o "$WORK/d3dwin-x64.exe" "$REPO/tests/runtime/d3d11-window.c" -ld3d11 -ldxgi -ldxguid -luuid -lgdi32 >>"$WORK/d3dwin-build.log" 2>&1; then
   one="$(WINEDLLPATH="$RT/lib/dxmt" "$RT/bin/wine" "$WORK/d3dwin-arm64.exe" </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
   two="$(WINEDLLPATH="$RT/lib/dxmt" "$RT/bin/wine" "$WORK/d3dwin-x64.exe" 0 0 </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
   case "$one|$two" in "d3d11-window: ok|d3d11-window: ok") pass "Direct3D 11 presents into a window through DXMT (swap chain, clear, present, read back): ARM64 and x64" ;;
@@ -1215,6 +1364,45 @@ elif "$MINGWA" -O1 -o "$WORK/d3dwin-arm64.exe" "$REPO/tests/runtime/d3d11-window
   recreate="$(D3D11_WINDOW_RECREATE=1 WINEDLLPATH="$RT/lib/dxmt" "$RT/bin/wine" "$WORK/d3dwin-x64.exe" 0 0 </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
   case "$recreate" in "d3d11-window: ok") pass "Direct3D 11 keeps presenting after recreating a swap chain on the same window" ;;
     *) fail "Direct3D 11 swap chain recreation failed ('$recreate')" ;; esac
+  # Back-buffer readback alone passes even when no pixels reach the host window.
+  if "$MINGWA" -O1 -o "$WORK/d3dhost.exe" "$REPO/tests/runtime/d3d11-host.c" -luser32 -lgdi32 >>"$WORK/d3dwin-build.log" 2>&1 \
+     && clang -fobjc-arc -framework AppKit "$REPO/tests/runtime/d3d11-host.m" -o "$WORK/check-host" >>"$WORK/d3dwin-build.log" 2>&1; then
+    # The renderer checks source pixels. Follow the same Metal layer through a
+    # live switch from per-pixel to constant alpha and back, without moving it.
+    metal_alpha_cycle() {
+      awk '/Metal layer .* composite [01] opaque [01] background alpha/ {
+        for (i=1; i<=NF; i++) if ($i=="composite") {
+          id=$(i-1)
+          if ($(i+1)==1 && $(i+3)==0 && $(i+6)==0) {
+            if (state[id]==2) ok=1
+            state[id]=1
+          } else if ($(i+1)==0 && $(i+3)==1 && $(i+6)==1 && state[id]==1) state[id]=2
+        }
+      } END {exit !ok}' "$1"
+    }
+    if WINEDEBUG=-all,trace+macdrv WINEDLLPATH="$RT/lib/dxmt" D3D11_WINDOW_RECREATE=1 \
+         "$RT/bin/wine" "$WORK/d3dwin-arm64.exe" --local-child </dev/null >"$WORK/local-child.log" 2>&1 \
+       && metal_alpha_cycle "$WORK/local-child.log"; then
+      pass "DXMT source pixels and same-process Metal alpha mode changes"
+    else
+      fail "same-process DXMT alpha"; tail -n 8 "$WORK/local-child.log"
+    fi
+    "$RT/bin/wine" "$WORK/d3dhost.exe" </dev/null >"$WORK/host.log" 2>&1 & host_pid=$!
+    "$WORK/check-host" "$host_pid" >"$WORK/hits.log" 2>&1 & hits_pid=$!
+    WINEDEBUG=-all,trace+macdrv WINEDLLPATH="$RT/lib/dxmt" D3D11_WINDOW_RECREATE=1 \
+      "$RT/bin/wine" "$WORK/d3dwin-x64.exe" --child </dev/null >"$WORK/child.log" 2>&1 & child_pid=$!
+    host_ok=1
+    wait "$child_pid" || host_ok=0
+    wait "$hits_pid" || host_ok=0
+    wait "$host_pid" || host_ok=0
+    if [ "$host_ok" = 1 ] && metal_alpha_cycle "$WORK/child.log"; then
+      pass "DXMT child follows geometry, visibility, alpha mode and destruction in another process's window"
+    else
+      fail "cross-process DXMT window"; tail -n 5 "$WORK/host.log" "$WORK/child.log" "$WORK/hits.log"
+    fi
+  else
+    fail "could not build DXMT host checks"; tail -n 3 "$WORK/d3dwin-build.log"
+  fi
   # A picture smaller than its window in display pixels is upscaled by MetalFX, unless that is turned off.
   mkdir -p "$WORK/fxlog"
   small="$(DXMT_LOG_PATH="$WORK/fxlog" DXMT_LOG_LEVEL=info WINEDLLPATH="$RT/lib/dxmt" "$RT/bin/wine" "$WORK/d3dwin-x64.exe" 0 0 240 160 </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
@@ -2019,6 +2207,7 @@ if [ ! -f "$RT/lib/wine/aarch64-windows/xtajit.dll" ] || [ ! -f "$RT/lib/wine/i3
 elif [ ! -x "$MINGW32" ]; then
   echo "  - 32-bit checks skipped: no llvm-mingw in build/ (scripts/build-fex.sh toolchain)"
 elif "$MINGW32" -O1 -o "$WORK/suite32.exe" "$REPO/tests/runtime/suite32.c" -luser32 -lgdi32 -ladvapi32 >"$WORK/suite32-build.log" 2>&1; then
+  check_fex_data_reads 32-bit "$MINGW32"
   if [ -f "$WINEPREFIX/drive_c/windows/syswow64/kernel32.dll" ]; then
     pass "a new prefix gets its 32-bit system folder ($(ls "$WINEPREFIX/drive_c/windows/syswow64" | wc -l | tr -d ' ') files)"
   else fail "a new prefix has no 32-bit system folder (syswow64)"; fi
@@ -2056,7 +2245,7 @@ elif "$MINGW32" -O1 -o "$WORK/suite32.exe" "$REPO/tests/runtime/suite32.c" -luse
   if [ ! -f "$RT/lib/dxmt/i386-windows/d3d11.dll" ]; then
     echo "  - 32-bit Direct3D 11 checks skipped: DXMT has no 32-bit side in this runtime (scripts/build-dxmt.sh build install)"
   elif "$MINGW32" -O1 -o "$WORK/d3d-32.exe" "$REPO/tests/runtime/d3d11-clear.c" -ld3d11 -ldxgi -ldxguid -luuid >"$WORK/d3d32-build.log" 2>&1 \
-       && "$MINGW32" -O1 -o "$WORK/d3dwin-32.exe" "$REPO/tests/runtime/d3d11-window.c" -ld3d11 -ldxgi -ldxguid -luuid >>"$WORK/d3d32-build.log" 2>&1; then
+       && "$MINGW32" -O1 -o "$WORK/d3dwin-32.exe" "$REPO/tests/runtime/d3d11-window.c" -ld3d11 -ldxgi -ldxguid -luuid -lgdi32 >>"$WORK/d3d32-build.log" 2>&1; then
     out="$(WINEDLLPATH="$RT/lib/dxmt" "$RT/bin/wine" "$WORK/d3d-32.exe" </dev/null 2>/dev/null | tr -d '\r')"
     case "$out" in *"d3d11-clear: ok"*) pass "Direct3D 11 on Metal, 32-bit program ($(echo "$out" | sed -n 's/^adapter: //p'))" ;;
       *) fail "Direct3D 11 from a 32-bit program: $(echo "$out" | tail -n 1)" ;; esac
@@ -2436,6 +2625,16 @@ if [ ! -f "$KK_LIB" ]; then
 elif ! [ "${KK_MACOS%%.*}" -ge 26 ] 2>/dev/null; then
   echo "  - KosmicKrisp checks skipped: the driver needs macOS 26 or later, and this Mac has macOS ${KK_MACOS:-of an unknown version}"
 else
+  kk_headers="${KK_VULKAN_INCLUDE:-$REPO/build/kosmickrisp-deps-src/mesa/include}"
+  [ -f "$kk_headers/vulkan/vulkan.h" ] || kk_headers="$VKH"
+  if [ ! -f "$kk_headers/vulkan/vulkan.h" ]; then
+    echo "  - KosmicKrisp memory budget skipped: set KK_VULKAN_INCLUDE to the Vulkan headers directory"
+  elif /usr/bin/clang -O1 -I"$kk_headers" -o "$WORK/memory-budget" "$REPO/tests/kosmickrisp/memory-budget.c" >"$WORK/kk-budget.log" 2>&1 \
+       && MESA_SHADER_CACHE_DIR="$WORK" FW_KK_PIPELINE_ARCHIVE_DIR=0 "$WORK/memory-budget" "$KK_LIB" >>"$WORK/kk-budget.log" 2>&1; then
+    pass "KosmicKrisp: stable Vulkan heap limits, Metal allocation accounting and balanced host port references"
+  else
+    fail "KosmicKrisp: memory budget"; tail -n 8 "$WORK/kk-budget.log"
+  fi
   kk_archs="ARM64"; kk_count=1
   [ "$have_x64" = 1 ] && { kk_archs="ARM64 and x64"; kk_count=2; }
   kk_programs(){ # test [libs...] -> the test's programs, built now if an earlier check did not
@@ -3024,7 +3223,7 @@ if "$RT/bin/wine" wineboot --init </dev/null >"$WORK/msync.log" 2>&1 && [ -f "$W
     if "$cc" -O2 -o "$WORK/threadpool-timers-$arch.exe" "$REPO/tests/runtime/threadpool-timers.c" >"$log" 2>&1 &&
        perl -e 'alarm 45; exec @ARGV' "$RT/bin/wine" "$WORK/threadpool-timers-$arch.exe" </dev/null >>"$log" 2>&1 &&
        grep -q '^threadpool-timers: ok' "$log"; then
-      pass "Threadpool timers $arch: relative rearm, absolute transitions, periodic expiry and cancellation"
+      pass "Threadpool timers $arch: rearm, absolute transitions, periodic expiry, cancellation and coalescing windows"
     else
       fail "Threadpool timers $arch"; tail -n 8 "$log"
     fi

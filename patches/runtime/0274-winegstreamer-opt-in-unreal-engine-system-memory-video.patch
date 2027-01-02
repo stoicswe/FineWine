@@ -7,7 +7,7 @@ awareness, and asks the allocator to provide samples with IMF2DBuffer.
 The source approach is adapted from the winevideo changes carried by
 MacGameVideoFix/MacGameFix. It is guarded by FINEWINE_UNREAL_ENGINE_VIDEOS
 so other prefixes retain normal behavior. Attribution and licensing are
-documented in docs/project-information/64-unreal-engine-videos.md.
+documented in docs/project-information/66-unreal-engine-videos.md.
 
 diff --git a/dlls/winegstreamer/video_decoder.c b/dlls/winegstreamer/video_decoder.c
 --- a/dlls/winegstreamer/video_decoder.c

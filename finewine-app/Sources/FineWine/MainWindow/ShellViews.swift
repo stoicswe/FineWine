@@ -228,6 +228,7 @@ struct SpotlightPanel: View {
     private var toolGroups: [ItemGroup] {
         guard let p = target else { return [] }
         let idle = model.busy[p.id] == nil
+        let canRunWineboot = model.canRunWineboot(p)
         let logs = model.service.paths.logs.appendingPathComponent(p.directory.lastPathComponent)
         return [
             ItemGroup(id: "wine", title: l10n.tr("detail.tab_tools"), items: WineTool.allCases.map { tool in
@@ -237,11 +238,11 @@ struct SpotlightPanel: View {
             }),
             ItemGroup(id: "maintenance", title: l10n.tr("tools.maintenance_card"), items: [
                 Item(id: "restart", title: l10n.tr("tools.restart_win_btn"), symbol: "arrow.clockwise",
-                     detail: l10n.tr("tools.restart_win_detail"), enabled: idle) {
+                     detail: l10n.tr("tools.restart_win_detail"), enabled: canRunWineboot) {
                     Task { await model.wineboot(.restart, in: p, status: l10n.tr("splash.restarting_windows")) }
                 },
                 Item(id: "update", title: l10n.tr("tools.update_prefix_btn"), symbol: "arrow.triangle.2.circlepath",
-                     detail: l10n.tr("tools.update_prefix_detail"), enabled: idle) {
+                     detail: l10n.tr("tools.update_prefix_detail"), enabled: canRunWineboot) {
                     Task { await model.wineboot(.update, in: p, status: l10n.tr("splash.updating")) }
                 },
                 Item(id: "shutdown", title: l10n.tr("menu.shut_down"), symbol: "power",
@@ -254,8 +255,9 @@ struct SpotlightPanel: View {
                 },
             ]),
             ItemGroup(id: "files", title: l10n.tr("tools.files_card"), items: [
-                Item(id: "drivec", title: l10n.tr("tools.c_drive_label"), symbol: "internaldrive") {
-                    NSWorkspace.shared.open(p.driveC)
+                Item(id: "drivec", title: l10n.tr("tools.c_drive_label"), symbol: "internaldrive",
+                     enabled: model.canShowDriveC(p)) {
+                    model.showDriveC(p)
                 },
                 Item(id: "logs", title: l10n.tr("tools.logs_label"), symbol: "doc.text", detail: l10n.tr("tools.logs_detail")) {
                     try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
@@ -274,7 +276,6 @@ struct SpotlightPanel: View {
     private var addGroups: [ItemGroup] {
         let p = target
         let idle = p.map { model.busy[$0.id] == nil } ?? false
-        let stopped = p.map { !model.isRunning($0) } ?? false
         return [
             ItemGroup(id: "prefixes", title: l10n.tr("shell.prefixes_section"), items: [
                 Item(id: "new-prefix", title: l10n.tr("shell.add_prefix"), symbol: "shippingbox",
@@ -282,23 +283,23 @@ struct SpotlightPanel: View {
                 Item(id: "import", title: l10n.tr("bottle.import_btn"), symbol: "square.and.arrow.down",
                      enabled: !model.usableRuntimes.isEmpty, action: importBottle),
                 Item(id: "duplicate", title: l10n.tr("context.duplicate"), symbol: "plus.square.on.square",
-                     detail: l10n.tr("details.duplicate_detail"), enabled: idle) {
+                     detail: l10n.tr("details.duplicate_detail"), enabled: p.map(model.canDuplicate) == true) {
                     if let p { Task { await model.duplicate(p) } }
                 },
                 Item(id: "snapshot", title: l10n.tr("snapshot.take_now"), symbol: "clock.arrow.trianglehead.counterclockwise.rotate.90",
-                     enabled: idle && stopped) {
+                     detail: p?.isFEXMetadataPrefix == true ? l10n.tr("snapshot.fex_detail") : nil,
+                     enabled: p.map(model.canTakeSnapshot) == true) {
                     if let p { Task { await model.takeSnapshot(of: p) } }
                 },
             ]),
             ItemGroup(id: "programs", title: l10n.tr("detail.tab_programs"), items: [
-                Item(id: "installer", title: l10n.tr("detail.run_installer"), symbol: "arrow.down.circle", enabled: idle) {
-                    guard let p, let url = Panels.chooseExecutable(message: l10n.tr("dialog.choose_executable", p.name)) else { return }
-                    model.runInstaller(url, in: p)
+                Item(id: "installer", title: l10n.tr("detail.run_installer"), symbol: "arrow.down.circle",
+                     enabled: p.map { model.canOpenFile(in: $0) } ?? false) {
+                    if let p { OpenedFilePresenter.runFile(in: p, model: model) }
                 },
-                Item(id: "program", title: l10n.tr("detail.add_program"), symbol: "plus.app", enabled: idle) {
-                    guard let p, let url = Panels.chooseExecutable(in: p.driveC, message: l10n.tr("dialog.choose_program_in_prefix")) else { return }
-                    let name = url.deletingPathExtension().lastPathComponent
-                    model.addProgram(Program(name: name, windowsPath: WindowsPath.windowsPath(for: url, inPrefix: p.directory)), to: p)
+                Item(id: "program", title: l10n.tr("detail.add_program"), symbol: "plus.app",
+                     enabled: p.map { model.canOpenFile(in: $0) } ?? false) {
+                    if let p { model.chooseProgram(in: p) }
                 },
                 Item(id: "find", title: l10n.tr("detail.find_installed"), symbol: "magnifyingglass",
                      detail: l10n.tr("detail.find_installed_help"), enabled: idle) {

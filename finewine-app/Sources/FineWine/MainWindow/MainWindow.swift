@@ -355,6 +355,7 @@ struct MainWindow: View {
             .padding(12)
         }
         .navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 340)
+        .task(id: model.prefixSizeTargets, priority: .utility) { await model.measurePrefixSizes() }
         // A prefix that is no longer listed (deleted, filtered out of the app) gives way to Home.
         .onChange(of: model.listedPrefixes.map(\.id)) { _, ids in
             if case .prefix(let id) = page, !ids.contains(id) { page = .home }
@@ -489,7 +490,7 @@ struct NewPrefixSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var runtimeID: String?
-    /// For a runner runtime: the VM the new prefix's programs run in.
+    /// For a runner runtime: the target the new prefix's programs run in.
     @State private var runnerTarget: String?
     /// The profile chosen ("" for FineWine's defaults).
     @State private var profileID: String
@@ -521,7 +522,10 @@ struct NewPrefixSheet: View {
         return [l10n.tr("drive.folder_on_drive", volume.name), freeSpace(volume.availableBytes)]
             .filter { !$0.isEmpty }.joined(separator: " · ")
     }
-    private var runtime: WineRuntime? { model.usableRuntimes.first { $0.id == runtimeID } ?? model.usableRuntimes.first }
+    private var runtime: WineRuntime? {
+        guard let runtimeID else { return model.usableRuntimes.first }
+        return model.usableRuntimes.first { $0.id == runtimeID }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -566,6 +570,10 @@ struct NewPrefixSheet: View {
                         }
                     }
                 }
+                if runtime?.id == RuntimeStore.fexRunnerID {
+                    Text(l10n.tr("runner.fex.location")).font(.footnote).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if driveChoice == "__custom__" {
                     HStack(spacing: 8) {
                         Image(systemName: "folder")
@@ -596,13 +604,12 @@ struct NewPrefixSheet: View {
                         .foregroundStyle(.orange)
                 } else {
                     Row(label: l10n.tr("sheet.runtime_label")) {
-                        Picker(l10n.tr("sheet.runtime_label"), selection: Binding(get: { runtime?.id }, set: { runtimeID = $0 })) {
-                            ForEach(model.usableRuntimes) { Text($0.name).tag(Optional($0.id)) }
-                        }
+                        RuntimePicker(label: l10n.tr("sheet.runtime_label"), choices: model.usableRuntimes,
+                                      selection: Binding(get: { runtimeID ?? runtime?.id }, set: { runtimeID = $0; runnerTarget = nil }))
                         .labelsHidden()
                         .fixedSize()
                     }
-                    if let runtime, runtime.isRunner {
+                    if let runtime, runtime.requiresTargetPicker {
                         Divider()
                         RunnerTargetPicker(runtime: runtime, selection: $runnerTarget)
                     }
@@ -633,7 +640,7 @@ struct NewPrefixSheet: View {
                     }
                     Task {
                         if await model.createPrefix(name: name, runtime: runtime, profile: profile, place: place,
-                                                    runnerTarget: runtime.isRunner ? runnerTarget : nil) { dismiss() }
+                                                    runnerTarget: runtime.creationTarget(selected: runnerTarget)) { dismiss() }
                     }
                 }
                 .fwProminentButton()
@@ -724,6 +731,9 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
     func matches(_ search: String) -> Bool {
         let needle = search.trimmingCharacters(in: .whitespaces)
         if needle.isEmpty || title.localizedCaseInsensitiveContains(needle) { return true }
+        if self == .general && OpenedFilePolicy.allCases.contains(where: {
+            $0.displayName.localizedCaseInsensitiveContains(needle)
+        }) { return true }
         return keys.contains { tr($0).localizedCaseInsensitiveContains(needle) }
     }
 }
@@ -1086,13 +1096,16 @@ private struct RuntimeRow: View {
                 }
             }
             Spacer()
+            let fex = runtime.id == RuntimeStore.fexRunnerID && runtime.isRunner
+            if runtime.kind != .bundled && (!fex || !model.service.runtimes.fexMoveDestinations(for: runtime).isEmpty) {
+                Button(l10n.tr("runtime_move.button")) { showingMoveSheet = true }.fwButton().controlSize(.small)
+            }
+            if fex ? runtime.kind != .external : runtime.kind != .bundled {
+                Button(l10n.tr(fex && runtime.kind == .bundled ? "runtime.fex_install" : "runtime_regen.row_button")) {
+                    if !model.requestFEXRuntimeMaintenance(for: runtime) { showingRegenSheet = true }
+                }.fwButton().controlSize(.small)
+            }
             if runtime.kind != .bundled {
-                Button(l10n.tr("runtime_move.button")) { showingMoveSheet = true }
-                    .fwButton()
-                    .controlSize(.small)
-                Button(l10n.tr("runtime_regen.row_button")) { showingRegenSheet = true }
-                    .fwButton()
-                    .controlSize(.small)
                 Button(l10n.tr("app.remove")) { confirmingRemoval = true }
                     .fwButton()
                     .controlSize(.small)
@@ -1136,12 +1149,9 @@ struct PrefixContextMenu: View {
     var body: some View {
         let busy = model.busy[prefix.id] != nil
         Button(l10n.tr("context.run_installer")) {
-            if let url = Panels.chooseExecutable(message: l10n.tr("dialog.choose_executable", prefix.name)) {
-                model.selection = prefix.id
-                model.runInstaller(url, in: prefix)
-            }
+            OpenedFilePresenter.runFile(in: prefix, model: model, selectPrefix: true)
         }
-        .disabled(busy)
+        .disabled(!model.canOpenFile(in: prefix))
         Button(l10n.tr("context.find_programs")) {
             model.selection = prefix.id
             model.findInstalledPrograms(in: prefix)
@@ -1162,7 +1172,8 @@ struct PrefixContextMenu: View {
         }
         .disabled(busy)
         Divider()
-        Button(l10n.tr("context.show_drive_c")) { NSWorkspace.shared.open(prefix.driveC) }
+        Button(l10n.tr("context.show_drive_c")) { model.showDriveC(prefix) }
+            .disabled(!model.canShowDriveC(prefix))
         Button(l10n.tr("context.show_logs")) {
             let logs = model.service.logFile(for: prefix, name: "x").deletingLastPathComponent()
             try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
@@ -1179,11 +1190,15 @@ struct PrefixContextMenu: View {
             if let name = Panels.askForName(title: l10n.tr("dialog.rename_title", prefix.name), current: prefix.name) { model.rename(prefix, to: name) }
         }
         .disabled(busy)
-        Button(l10n.tr("context.duplicate")) { Task { await model.duplicate(prefix) } }.disabled(busy)
+        Button(l10n.tr("context.duplicate")) { Task { await model.duplicate(prefix) } }
+            .disabled(!model.canDuplicate(prefix))
         Menu(l10n.tr("move.menu")) { MoveDestinations(prefix: prefix) }
-            .disabled(busy || model.isRunning(prefix))
+            .disabled(!model.canMove(prefix))
         Button(l10n.tr("snapshot.take_now")) { Task { await model.takeSnapshot(of: prefix) } }
-            .disabled(busy || model.isRunning(prefix))
+            .disabled(!model.canTakeSnapshot(prefix))
+        if let copy = model.copies[prefix.id] {
+            Button(l10n.tr("app.cancel")) { model.cancelCopy(prefix.id) }.disabled(copy.isCancelled)
+        }
         Button(l10n.tr("context.delete"), role: .destructive) {
             if Panels.confirm(title: l10n.tr("context.delete_confirm_title", prefix.name),
                               message: l10n.tr("context.delete_confirm_msg"),
@@ -1191,7 +1206,7 @@ struct PrefixContextMenu: View {
                 Task { await model.delete(prefix) }
             }
         }
-        .disabled(busy)
+        .disabled(busy || prefix.isFEXMetadataPrefix)
     }
 }
 

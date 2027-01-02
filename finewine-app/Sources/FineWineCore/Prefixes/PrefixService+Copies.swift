@@ -7,7 +7,16 @@ extension PrefixService {
     /// registry in memory and writes it out when the prefix shuts down. Programs that are
     /// still open stop the work; Wine's own background processes, which linger a few seconds
     /// after the last program closes, are ended.
-    func prepareForCopy(_ prefix: Prefix) throws {
+    func prepareForCopy(_ prefix: Prefix, requireIdle: Bool = true) throws {
+        // Check after the warm-up gate has drained, before looking up or stopping any process.
+        // Deletion and duplication share the identity check but have their own shutdown policy.
+        try prefixes.requireDirectoryOperation(prefix)
+        guard let stored = prefixes.load(directory: prefix.directory), stored.id == prefix.id,
+              stored.metadata.runtimeID == prefix.metadata.runtimeID,
+              stored.metadata.runnerTarget == prefix.metadata.runnerTarget else {
+            throw FineWineError(tr("error.destination_unavailable"))
+        }
+        guard requireIdle else { return }
         let names = runningProgramNames(in: prefix)
         guard names.isEmpty else {
             throw FineWineError(tr("move.err_running", prefix.name, names.joined(separator: ", ")))
@@ -26,7 +35,7 @@ extension PrefixService {
     public func movePrefix(_ prefix: Prefix, to place: PrefixPlace, progress: CopyProgress = CopyProgress()) throws -> Prefix {
         wineAheadGate.hold(prefix.id)
         defer { wineAheadGate.release(prefix.id) }
-        try prepareForCopy(prefix)
+        if !prefix.isFEXMetadataPrefix { try prepareForCopy(prefix) }
         return try prefixes.move(prefix, to: place, progress: progress)
     }
 
@@ -34,7 +43,7 @@ extension PrefixService {
                              progress: CopyProgress = CopyProgress()) throws -> PrefixSnapshot {
         wineAheadGate.hold(prefix.id)
         defer { wineAheadGate.release(prefix.id) }
-        try prepareForCopy(prefix)
+        if !prefix.isFEXMetadataPrefix { try prepareForCopy(prefix) }
         return try prefixes.takeSnapshot(of: prefix, note: note, on: place, progress: progress)
     }
 
@@ -47,6 +56,28 @@ extension PrefixService {
                                 stage: (@Sendable (String) -> Void)? = nil) throws -> (prefix: Prefix, kept: PrefixSnapshot?) {
         wineAheadGate.hold(prefix.id)
         defer { wineAheadGate.release(prefix.id) }
+        // Validate the actual backup, not just its listing, before stopping Wine or saving a rollback copy.
+        guard snapshot.prefixID == prefix.id else { throw FineWineError(tr("snapshot.err_other_prefix")) }
+        if prefix.isFEXMetadataPrefix {
+            // Keep both the undo copy and replacement under one nonblocking runner lock.
+            // Resolve shortcut paths locally, never from a portable backup.
+            let existing = shortcuts.list().filter { $0.prefixID == prefix.id }
+            let result = try prefixes.longOperation {
+                try prefixes.restoreFEXSnapshot(snapshot, over: prefix, keepingCurrent: keepingCurrent,
+                                                 progress: progress, stage: stage) { programID in
+                    existing.first { $0.programID == programID }?.url.path
+                }
+            }
+            let live = Set(result.prefix.metadata.programs.map(\.id))
+            for shortcut in existing where !live.contains(shortcut.programID) {
+                try? shortcuts.remove(programID: shortcut.programID)
+            }
+            return result
+        }
+        let saved = try prefixes.restorablePrefix(in: snapshot)
+        guard saved.id == prefix.id, !saved.isFEXMetadataPrefix else {
+            throw FineWineError(tr("snapshot.err_other_prefix"))
+        }
         try prepareForCopy(prefix)
         var kept: PrefixSnapshot?
         if keepingCurrent {
@@ -75,19 +106,25 @@ extension PrefixService {
 }
 
 /// Keeps Wine from being started ahead of time (`PrefixService.startWineAhead`) in a prefix
-/// whose files are being copied, moved or deleted. A start that is under way when a hold is
-/// asked for is finished first, so the hold's own ending of Wine (`prepareForCopy`) catches
-/// everything it started; one asked for during a hold does nothing.
+/// whose files are being copied, moved or deleted, or that is about to run a logged launch.
+/// A start already under way finishes before the holder can proceed; new ones do nothing.
 final class WineAheadGate: @unchecked Sendable {
-    /// Taken for a whole start, and to take a hold, so the two never overlap.
+    /// Taken for a whole start; a holder waits on it before working in the prefix.
     private let serial = NSLock()
     private let state = NSLock()
     private var held: [UUID: Int] = [:]
 
-    func hold(_ id: UUID) {
-        serial.lock()
+    func reserve(_ id: UUID) {
         state.lock(); held[id, default: 0] += 1; state.unlock()
-        serial.unlock()
+    }
+
+    func finishInFlightStart() {
+        serial.lock(); serial.unlock()
+    }
+
+    func hold(_ id: UUID) {
+        reserve(id)
+        finishInFlightStart()
     }
 
     func release(_ id: UUID) {
@@ -103,6 +140,7 @@ final class WineAheadGate: @unchecked Sendable {
 
     /// Runs `body` unless the prefix is held; nil when it is.
     func whileNotHeld<T>(_ id: UUID, _ body: () throws -> T) rethrows -> T? {
+        guard !isHeld(id) else { return nil }
         serial.lock(); defer { serial.unlock() }
         guard !isHeld(id) else { return nil }
         return try body()

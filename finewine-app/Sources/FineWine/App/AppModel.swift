@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import CoreServices
 import ServiceManagement
 import UniformTypeIdentifiers
 import FineWineCore
@@ -24,7 +25,7 @@ final class AppModel: ObservableObject {
     /// The UUIDs of the drives among them that are plugged in now.
     @Published var connectedDrives: Set<String> = []
     @Published var runtimes: [WineRuntime] = []
-    /// The "Add Programs from the VM" sheet, when it is open (a prefix on a runner).
+    /// The program picker for a prefix on a runner, when it is open.
     @Published var runnerProgramsRequest: RunnerProgramsRequest?
     /// The user's profiles: saved sets of settings (`SettingsProfile`).
     @Published var profiles: [SettingsProfile] = []
@@ -44,21 +45,19 @@ final class AppModel: ObservableObject {
     /// MetalFX upscaling as it was switched from FineWine's menu while a prefix runs; a
     /// prefix that is not here goes by its settings. Forgotten when the prefix stops.
     @Published var liveUpscaling: [UUID: Bool] = [:]
-    /// The space each prefix takes on its drive, in bytes, once it has been measured. Walking
-    /// a prefix with a large game in it takes a few seconds, so it is done in the background,
-    /// one prefix at a time, and again only after a while.
-    @Published var prefixSizes: [UUID: Int64] = [:]
-    private var sizesMeasuredAt: [UUID: Date] = [:]
-    private var sizeMeasuringUnderWay = false
+    /// Shared by the window header, both sidebar layouts and root storage reports.
+    @Published var prefixSizes = PrefixSizeCache()
     private var aliveTimer: Timer?
     private var aliveLookupUnderWay = false
     private var logLimitUnderWay = false
     /// What a prefix is busy with ("Setting up…"), shown in place of its controls.
     @Published var busy: [UUID: String] = [:]
-    /// Copies under way (a move, snapshot or restore), by prefix, so they can be cancelled.
+    /// Copies under way, keyed by prefix or by the snapshot/import when there's no live target.
     @Published var copies: [UUID: CopyProgress] = [:]
     /// Every snapshot on this Mac and on the drives plugged in, newest first.
     @Published var snapshots: [PrefixSnapshot] = []
+    /// An in-place restore can replace the guest files without changing the prefix metadata.
+    @Published var restoreRevisions: [UUID: Int] = [:]
     @Published var alert: AppAlert?
     @Published var isCreatingPrefix = false
     /// The prefix being made for a file opened from Finder, shown while it is set up.
@@ -107,6 +106,7 @@ final class AppModel: ObservableObject {
     /// The program last started in each prefix, and when: what "is being played" there.
     private var playing: [UUID: (name: String, since: Date)] = [:]
     private var discordTimer: Timer?
+    private var discordRefresh: Task<Void, Never>?
     private lazy var discord = DiscordConnection { state in
         Task { @MainActor in AppModel.shared.discordState = state }
     }
@@ -122,9 +122,12 @@ final class AppModel: ObservableObject {
         self.service = service
         try? service.paths.ensureDirectories()
         reload()
-        watchDrives()
-        // Shader preparation and the shared shader lists: does nothing while both are off.
+        // The scheduler limits isolated builds to their own local FEX archives.
         DispatchQueue.main.async { ShaderPreparationScheduler.shared.start() }
+        // A local dual-runtime test must not migrate unrelated installations or
+        // publish global overlay preferences to the user's running games.
+        guard !FineWinePaths.isIsolatedDevelopment else { return }
+        watchDrives()
         // Running games follow the shader overlay choice while the app runs.
         ShaderOverlay.publish()
         // Folders macOS privacy refused a running program (runtime patch 0118).
@@ -265,27 +268,15 @@ final class AppModel: ObservableObject {
 
     /// The Mac's current look: light or dark, and the accent colour.
     var currentAppearance: MacAppearance {
-        let isDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        var accent = MacAppearance.standard
-        // Resolve the dynamic accent colour under the app's own appearance.
-        NSApp.effectiveAppearance.performAsCurrentDrawingAppearance {
-            if let rgb = NSColor.controlAccentColor.usingColorSpace(.sRGB) {
-                accent = MacAppearance(isDark: isDark,
-                                       accentRed: Int((rgb.redComponent * 255).rounded()),
-                                       accentGreen: Int((rgb.greenComponent * 255).rounded()),
-                                       accentBlue: Int((rgb.blueComponent * 255).rounded()))
-            }
-        }
-        accent.isDark = isDark
         // The sharpest attached display decides: a window dragged onto it should not look soft.
-        accent.displayScale = Double(NSScreen.screens.map(\.backingScaleFactor).max() ?? 2)
-        return accent
+        let scale = Double(NSScreen.screens.map(\.backingScaleFactor).max() ?? 2)
+        return MacAppearance.resolve(NSApp.effectiveAppearance, displayScale: scale)
     }
 
     // MARK: State
 
     func reload() {
-        defer { watchRunningPrefixes(); measurePrefixSizes() }
+        defer { watchRunningPrefixes() }
         service.prefixes.refreshDrives()
         prefixes = service.prefixes.list()
         pruneDeletedTags()
@@ -298,18 +289,21 @@ final class AppModel: ObservableObject {
         if selection == nil || !listedPrefixes.contains(where: { $0.id == selection }) {
             selection = listedPrefixes.first?.id
         }
-        repairShortcutIcons()
+        repairShortcuts()
     }
 
-    /// Shortcut apps made before 2026-11-17 have icons macOS draws as noise at small sizes
-    /// (`ICNS.hasMisreadSlots`). Each is made again, once, with an icon it reads correctly.
-    private func repairShortcutIcons() {
+    /// Old icons with misread slots need re-extraction. Adding Spotlight names alone can
+    /// reuse the existing icon even when the Windows executable is unavailable.
+    private func repairShortcuts() {
         for prefix in prefixes {
             for program in prefix.metadata.programs {
                 guard let path = program.shortcutPath else { continue }
                 let icon = URL(fileURLWithPath: path).appendingPathComponent("Contents/Resources/AppIcon.icns")
-                guard ICNS.hasMisreadSlots(at: icon), let current = self.prefix(prefix.id) else { continue }
-                createShortcut(for: program.id, in: current)
+                if ICNS.hasMisreadSlots(at: icon), let current = self.prefix(prefix.id) {
+                    createShortcut(for: program.id, in: current)
+                } else if let app = try? service.shortcuts.upgradeSearchNames(for: program, in: prefix) {
+                    signShortcut(at: app)
+                }
             }
         }
     }
@@ -327,13 +321,16 @@ final class AppModel: ObservableObject {
     /// The profile the prefix was made from or last switched to, if it still exists.
     func profile(for prefix: Prefix) -> SettingsProfile? { profiles.first { $0.id == prefix.metadata.profileID } }
     /// The prefix's shader caches on disk, with their sizes (read off the main thread).
-    func shaderCacheEntries(for prefix: Prefix) async -> [ShaderCaches.Entry] {
+    func shaderCacheEntries(for prefix: Prefix) async throws -> [ShaderCaches.Entry] {
+        if prefix.isFEXMetadataPrefix {
+            return try await Task.detached(priority: .utility) { try DarwinFEXShaderCaches.entries(for: prefix) }.value
+        }
         let caches = service.shaderCaches
         return await Task.detached(priority: .utility) { caches.entries(for: prefix) }.value
     }
 
     /// Removes the prefix's shader caches; Metal's shared ones too when asked.
-    func clearShaderCaches(for prefix: Prefix, includingShared: Bool) async {
+    func clearShaderCaches(for prefix: Prefix, includingShared: Bool) async throws {
         guard !isRunning(prefix), !includingShared || !hasRunningPrograms else { return }
         // A launcher might have started a game since the last process poll or confirmation.
         let targets = includingShared ? prefixes : [prefix]
@@ -342,6 +339,12 @@ final class AppModel: ObservableObject {
             targets.contains { !service.value.runningProgramNames(in: $0).isEmpty }
         }.value
         guard !active, !isRunning(prefix), !includingShared || !hasRunningPrograms else { return }
+        if prefix.isFEXMetadataPrefix {
+            guard !includingShared else { throw FineWineError(tr("error.destination_unavailable")) }
+            _ = try await Task.detached(priority: .utility) { try DarwinFEXShaderCaches.clear(for: prefix) }.value
+            ShaderPreparationScheduler.shared.discardDXMTOffer(for: prefix.id)
+            return
+        }
         let caches = service.value.shaderCaches
         _ = await Task.detached(priority: .utility) { caches.clear(for: prefix, includingShared: includingShared) }.value
     }
@@ -355,45 +358,19 @@ final class AppModel: ObservableObject {
         liveUpscaling[prefix.id] ?? prefix.metadata.settings.upscalesAtStart
     }
 
-    /// Switches MetalFX upscaling in everything the prefix is running, without restarting it.
+    func fexUpscalingTarget(_ prefix: Prefix) -> FEXUpscalingMenu.Target? {
+        guard prefix.isFEXMetadataPrefix, isRunning(prefix), busy[prefix.id] == nil else { return nil }
+        return FEXUpscalingMenu.Target(prefix, runtime: runtime(for: prefix), launches: running[prefix.id] ?? [])
+    }
+
+    /// The local Wine driver uses one notification per process. Runner IDs must never reach it.
     func toggleUpscaling(_ prefix: Prefix) {
+        guard !prefix.isFEXMetadataPrefix, !isOnRunner(prefix) else { return }
         let on = !isUpscalingOn(prefix)
         liveUpscaling[prefix.id] = on
         let service = UncheckedBox(service)
         Task.detached(priority: .userInitiated) {
             LiveUpscaling.set(on, processIDs: service.value.findProcesses(prefix.directory))
-        }
-    }
-
-    /// A prefix's size as text ("12.4 GB"), nil until it has been measured.
-    func sizeText(for prefix: Prefix) -> String? {
-        prefixSizes[prefix.id].map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
-    }
-
-    /// Measures the prefixes that have not been measured in the last `maxAge` seconds (all of
-    /// them with 0). Links are not followed: a prefix's z: drive points at the whole Mac.
-    func measurePrefixSizes(maxAge: TimeInterval = 300) {
-        guard !sizeMeasuringUnderWay else { return }
-        let now = Date()
-        let due = prefixes.filter { prefix in
-            guard let last = sizesMeasuredAt[prefix.id] else { return true }
-            return now.timeIntervalSince(last) >= maxAge
-        }
-        for id in prefixSizes.keys where !prefixes.contains(where: { $0.id == id }) {
-            prefixSizes[id] = nil
-            sizesMeasuredAt[id] = nil
-        }
-        guard !due.isEmpty else { return }
-        sizeMeasuringUnderWay = true
-        Task { @MainActor in
-            for prefix in due {
-                let folder = prefix.directory
-                let bytes = await Task.detached(priority: .utility) { FolderCopy.measure(folder).allocated }.value
-                // a prefix that was deleted or unplugged meanwhile measures as nothing
-                if FileManager.default.fileExists(atPath: folder.path) { prefixSizes[prefix.id] = bytes }
-                sizesMeasuredAt[prefix.id] = Date()
-            }
-            sizeMeasuringUnderWay = false
         }
     }
 
@@ -474,7 +451,7 @@ final class AppModel: ObservableObject {
                                              programs: prefix.metadata.programs).isEmpty { continue }
                     found.insert(prefix.id)
                     // programs started since the switch was thrown are told as well
-                    if let on = switched[prefix.id] { LiveUpscaling.set(on, processIDs: pids) }
+                    if !prefix.isFEXMetadataPrefix, let on = switched[prefix.id] { LiveUpscaling.set(on, processIDs: pids) }
                 }
                 return (found, idle)
             }.value
@@ -535,6 +512,13 @@ final class AppModel: ObservableObject {
 
     func createPrefix(name: String, runtime: WineRuntime, profile: SettingsProfile? = nil, place: PrefixPlace? = nil,
                       runnerTarget: String? = nil) async -> Bool {
+        await makePrefix(name: name, runtime: runtime, profile: profile, place: place, runnerTarget: runnerTarget) != nil
+    }
+
+    /// Both the new-prefix sheet and Finder use the same creation, progress and reload path.
+    /// Finder must use the returned identity, not infer it from a display name or the selection.
+    private func makePrefix(name: String, runtime: WineRuntime, profile: SettingsProfile? = nil, place: PrefixPlace? = nil,
+                            runnerTarget: String?) async -> Prefix? {
         let place = place ?? service.prefixes.drives.defaultPlace
         isCreatingPrefix = true
         defer { isCreatingPrefix = false }
@@ -549,12 +533,17 @@ final class AppModel: ObservableObject {
         }
         reload()
         if let created { selection = created.id }
-        return created != nil
+        return created
     }
 
     /// Stores new settings and writes them into the prefix's registry.
     /// `profileID` is the profile the prefix uses after this (`PrefixMetadata.profileID`).
-    func apply(_ settings: PrefixSettings, runtimeID: String?, profileID: String?, to prefix: Prefix) async {
+    func apply(_ settings: PrefixSettings, runtimeID: String?, profileID: String?, to prefix: Prefix,
+               explicitFEXFolders: Bool = false) async {
+        // Reject incompatible drafts (including profile/upgrade callers) before stopping Wine.
+        do { try service.validateSettingsSelection(runtimeID, for: prefix, in: runtimes) }
+        catch { return show(error, title: tr("dialog.err_settings_save")) }
+
         // Wine started ahead of time has the old settings, and maybe the old runtime: it is
         // ended first (with the runtime it runs on), and started again with the new ones.
         // After FineWine was opened again it no longer knows which prefixes it warmed, so a
@@ -570,9 +559,27 @@ final class AppModel: ObservableObject {
         updated.metadata.settings = settings
         updated.metadata.runtimeID = runtimeID
         updated.metadata.profileID = profileID
-        do { try service.prefixes.save(updated) } catch { return show(error, title: tr("dialog.err_settings_save")) }
-        replace(updated)
+        if runtimeID == RuntimeStore.fexRunnerID && !explicitFEXFolders {
+            // Applying a profile must not opt into sharing a Mac folder.
+            updated.metadata.settings.preserveFEXFolders(from: prefix.metadata.settings)
+            if !DarwinFEXDownloads.isShared(in: prefix) { updated.metadata.settings.keepsFEXDownloadsPrivate = true }
+        }
         let toApply = updated
+        if runtimeID == RuntimeStore.fexRunnerID {
+            // A cold hello may block. Keep the prefix busy until the checked save completes;
+            // FEX has no local Wine registry to write afterwards.
+            guard let saved = await work(on: prefix.id, tr("splash.applying_settings"), failure: tr("dialog.err_settings_save"), splash: true, {
+                try $0.saveSettings(toApply)
+                return toApply
+            }) else { return }
+            if explicitFEXFolders && saved.metadata.settings.keepsFEXDownloadsPrivate != prefix.metadata.settings.keepsFEXDownloadsPrivate {
+                DarwinFEXDownloads.recordChoice(in: saved)
+            }
+            replace(saved)
+            return
+        }
+        do { try service.saveSettings(toApply) } catch { return show(error, title: tr("dialog.err_settings_save")) }
+        replace(updated)
         let appearance = currentAppearance
         if let applied = await work(on: prefix.id, tr("splash.applying_settings"), failure: tr("dialog.err_settings_apply"), splash: true, {
             try $0.applySettings(to: toApply, appearance: appearance)
@@ -593,7 +600,13 @@ final class AppModel: ObservableObject {
         catch { show(error, title: tr("dialog.err_prefix_rename")) }
     }
 
+    func canDuplicate(_ prefix: Prefix) -> Bool {
+        busy[prefix.id] == nil && (!prefix.isFEXMetadataPrefix ||
+            (FEXProgramDraft.supports(prefix.metadata) && !isRunning(prefix)))
+    }
+
     func duplicate(_ prefix: Prefix) async {
+        guard canDuplicate(prefix) else { return }
         let name = prefix.name + " copy"
         if let copy = await work(on: prefix.id, tr("splash.duplicating"), failure: tr("dialog.err_prefix_duplicate"), splash: true, {
             try $0.duplicatePrefix(prefix, as: name)
@@ -605,6 +618,7 @@ final class AppModel: ObservableObject {
     }
 
     func delete(_ prefix: Prefix) async {
+        guard !prefix.isFEXMetadataPrefix else { return }
         warmPrefixes.remove(prefix.id)
         _ = await work(on: prefix.id, tr("splash.deleting"), failure: tr("dialog.err_prefix_delete")) {
             try $0.deletePrefix(prefix)
@@ -668,12 +682,12 @@ final class AppModel: ObservableObject {
     }
 
     /// Runs `PrefixHealth` and recent launch-log diagnostics off the main actor.
-    func prefixDiagnostics(for prefix: Prefix) async -> ([PrefixHealth.Finding], [LogDiagnostics.Finding]) {
+    func prefixDiagnostics(for prefix: Prefix) async -> ([PrefixHealth.Finding], LogCollector.RecentDiagnostics) {
         let paths = service.paths
         let runtime = runtime(for: prefix)
         return await Task.detached(priority: .utility) {
             let health = PrefixHealth().check(prefix, runtime: runtime)
-            let logs = LogCollector(paths: paths).recentDiagnosticFindings(for: prefix)
+            let logs = LogCollector(paths: paths).recentDiagnostics(for: prefix)
             return (health, logs)
         }.value
     }
@@ -699,6 +713,11 @@ final class AppModel: ObservableObject {
     /// runtime has the tool. Nil when it can; otherwise why not, for the button's help.
     func hangSnapshotBlocker(for prefix: Prefix) -> String? {
         guard let runtime = runtime(for: prefix) else { return tr("config.hang_no_runtime") }
+        if prefix.isFEXMetadataPrefix {
+            guard FEXProgramDraft.supports(prefix.metadata), runtime.id == RuntimeStore.fexRunnerID,
+                  runtime.isRunner, runtime.isUsable else { return tr("config.hang_runtime_lacks", runtime.name) }
+            return RunnerProcesses.shared.pids(prefix: prefix.directory).count == 1 ? nil : tr("config.hang_not_running")
+        }
         guard runtime.hangSnapshotTool != nil else { return tr("config.hang_runtime_lacks", runtime.name) }
         guard isRunning(prefix) else { return tr("config.hang_not_running") }
         return nil
@@ -813,6 +832,14 @@ final class AppModel: ObservableObject {
     /// A program was started from FineWine: it is what is being played in its prefix until
     /// nothing runs there any more.
     private func notePlaying(_ program: Program, in prefix: Prefix) {
+        if FEXDiscordIdentity.requestsWineHelperOptOut(for: program, in: prefix.metadata) {
+            // A previous launch in this same prefix may still be within its
+            // startup grace period. Revoke it before looking up running titles.
+            playing[prefix.id] = nil
+            refreshDiscord()
+            return
+        }
+        guard !program.isCommand else { return }
         playing[prefix.id] = (program.name, Date())
         refreshDiscord()
         guard discordTimer == nil else { return }
@@ -825,6 +852,10 @@ final class AppModel: ObservableObject {
 
     /// Works out what is being played now and tells Discord, or clears the activity.
     func refreshDiscord() {
+        // A stale lookup must not publish a newly hidden session, or clear
+        // activity chosen by a newer launch or a change to global preferences.
+        discordRefresh?.cancel()
+        discordRefresh = nil
         guard showsDiscordPresence, !discordApplicationID.isEmpty, !playing.isEmpty else {
             discord.show(game: nil, since: nil, others: 0, applicationID: "")
             activeDiscordApplicationName = nil
@@ -838,7 +869,7 @@ final class AppModel: ObservableObject {
         let service = UncheckedBox(service)
         let automatic = automaticDiscordApplicationID
         let fallbackID = discordApplicationID
-        Task { @MainActor in
+        discordRefresh = Task { @MainActor in
             // Which sessions still have something running, and what: a launcher may have
             // started the game and gone.
             let current = await Task.detached(priority: .utility) {
@@ -846,18 +877,20 @@ final class AppModel: ObservableObject {
                 sessions.compactMap { id, session in
                     guard let prefix = known.first(where: { $0.id == id }) else { return nil }
                     let running = service.value.runningProgramNames(in: prefix)
-                    let executables = service.value.runningExecutableNames(in: prefix)
+                    let fexNames = FEXDiscordIdentity.executableNames(in: prefix.metadata, running: running)
+                    let executables = fexNames ?? service.value.runningExecutableNames(in: prefix)
                     // a program takes a while to appear after it is started
                     if running.isEmpty {
                         guard Date().timeIntervalSince(session.since) < 60 else { return nil }
                         let plannedExe = prefix.metadata.programs.first { $0.name == session.name }?.windowsPath
-                        return (id, session.name, session.since, plannedExe.map { [$0] } ?? [], prefix.metadata.steamAppID)
+                        return (id, session.name, session.since, fexNames ?? plannedExe.map { [$0] } ?? [], prefix.metadata.steamAppID)
                     }
                     guard let game = DiscordPresence.game(started: session.name, running: running,
                                                           listed: prefix.metadata.programs.map(\.name)) else { return nil }
                     return (id, game, session.since, executables, prefix.metadata.steamAppID)
                 }
             }.value
+            guard !Task.isCancelled, showsDiscordPresence, !discordApplicationID.isEmpty else { return }
             for id in sessions.keys where !current.contains(where: { $0.id == id }) {
                 // only forget a session nobody restarted meanwhile
                 if playing[id]?.since == sessions[id]?.since { playing[id] = nil }
@@ -892,6 +925,10 @@ final class AppModel: ObservableObject {
 
     /// Whether Wine may be started ahead of time in a prefix (see `LaunchPlanner.startsWineAhead`).
     func allowsWineAhead(_ prefix: Prefix) -> Bool {
+        if prefix.isFEXMetadataPrefix {
+            guard let runtime = runtime(for: prefix) else { return false }
+            return LaunchPlanner.startsWineAhead(in: prefix, runtime: runtime)
+        }
         guard let runtime = try? service.runtime(for: prefix) else { return false }
         return LaunchPlanner.startsWineAhead(in: prefix, runtime: runtime)
     }
@@ -914,7 +951,7 @@ final class AppModel: ObservableObject {
                   FileManager.default.fileExists(atPath: prefix.directory.path) else { return }
             let service = UncheckedBox(service)
             let started = await Task.detached(priority: .utility) { service.value.startWineAhead(in: prefix) }.value
-            if started { warmPrefixes.insert(prefixID) }
+            if started && !prefix.isFEXMetadataPrefix { warmPrefixes.insert(prefixID) }
         }
     }
 
@@ -985,7 +1022,14 @@ final class AppModel: ObservableObject {
         return true
     }
 
+    private func winebootTarget(_ prefix: Prefix) -> Prefix? {
+        prefix.winebootTarget(current: self.prefix(prefix.id), runtimes: runtimes, busy: busy[prefix.id] != nil)
+    }
+
+    func canRunWineboot(_ prefix: Prefix) -> Bool { winebootTarget(prefix) != nil }
+
     func wineboot(_ action: WinebootAction, in prefix: Prefix, status: String) async {
+        guard let prefix = winebootTarget(prefix) else { return }
         _ = await work(on: prefix.id, status, failure: tr("dialog.wine_problem"), splash: true) {
             try $0.runWineboot(action, in: prefix)
         }
@@ -1065,16 +1109,40 @@ final class AppModel: ObservableObject {
         catch { show(error, title: tr("dialog.err_prog_add")) }
     }
 
-    func update(_ program: Program, in prefix: Prefix) {
-        var updated = prefix
-        guard let index = updated.metadata.programs.firstIndex(where: { $0.id == program.id }) else { return }
+    func currentProgramTarget(_ target: ProgramEditTarget) -> Prefix? {
+        let id = target.prefix.id
+        return target.current(prefix(id), revision: restoreRevisions[id, default: 0],
+                              busy: busy[id] != nil || copies[id] != nil || (target.prefix.isFEXMetadataPrefix && isRunning(target.prefix)))
+    }
+
+    func showExecutable(_ target: ProgramEditTarget) {
+        guard let prefix = currentProgramTarget(target) else { return }
+        Task {
+            let url = await Task.detached(priority: .userInitiated) {
+                prefix.isFEXMetadataPrefix ? DarwinFEXDrive.executableURL(for: target.original, in: prefix)
+                    : WindowsPath.macURL(for: target.original.windowsPath, inPrefix: prefix.directory)
+            }.value
+            guard let current = currentProgramTarget(target), let url,
+                  current.metadata.settings.keepsFEXDownloadsPrivate == prefix.metadata.settings.keepsFEXDownloadsPrivate else {
+                show(FineWineError(tr("error.destination_unavailable")), title: tr("shell.show_exe"))
+                return
+            }
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
+    }
+
+    func update(_ input: Program, arguments: String, target: ProgramEditTarget, hello: RunnerHello?) throws {
+        guard var updated = currentProgramTarget(target),
+              let index = updated.metadata.programs.firstIndex(where: { $0.id == target.id }),
+              !updated.isFEXMetadataPrefix || service.prefixes.load(directory: updated.directory)?.metadata == updated.metadata
+        else { throw FineWineError(tr("error.destination_unavailable")) }
+        let program = try target.validated(input, arguments: arguments, in: updated, hello: hello)
         updated.metadata.programs[index] = program
-        do {
-            try service.prefixes.save(updated)
-            replace(updated)
-            // Keep the shortcut's name in step with the program's.
-            if program.shortcutPath != nil { createShortcut(for: program.id, in: updated) }
-        } catch { show(error, title: tr("dialog.err_prog_save")); return }
+        try service.prefixes.save(updated)
+        replace(updated)
+        // Keep the shortcut's name in step with the program's.
+        if program.shortcutPath != nil { createShortcut(for: program.id, in: updated) }
+        guard !updated.isFEXMetadataPrefix else { return }
         // GLDirect's files beside the program: placed when the choice was turned on, taken
         // away when it was turned off.
         do { try service.syncGLDirect(for: program.id, in: updated) }
@@ -1095,7 +1163,7 @@ final class AppModel: ObservableObject {
             return 0
         }
         do {
-            let result = try service.importDiscoveredPrograms(into: prefix)
+            let result = try service.importDiscoveredPrograms(into: prefix, includeSteamManifests: !quietly)
             replace(result.prefix)
             if !quietly, result.added == 0 {
                 alert = AppAlert(title: tr("dialog.no_new_programs_title"),
@@ -1115,17 +1183,27 @@ final class AppModel: ObservableObject {
         do {
             let updated = try service.createShortcut(for: programID, in: prefix)
             replace(updated)
-            // An ad-hoc signature keeps macOS from treating the generated app as damaged.
             iconRevision += 1
             if let path = updated.program(id: programID)?.shortcutPath {
-                let sign = Process()
-                sign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
-                sign.arguments = ["--force", "--sign", "-", path]
-                sign.standardOutput = FileHandle.nullDevice
-                sign.standardError = FileHandle.nullDevice
-                try? sign.run()
+                signShortcut(at: URL(fileURLWithPath: path))
             }
         } catch { show(error, title: tr("dialog.err_shortcut_make")) }
+    }
+
+    /// Register the finished, signed bundle. Spotlight watches the package's modification
+    /// date, which need not change when just its contents or signature change.
+    private func signShortcut(at app: URL) {
+        let sign = Process()
+        sign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        sign.arguments = ["--force", "--sign", "-", app.path]
+        sign.standardOutput = FileHandle.nullDevice
+        sign.standardError = FileHandle.nullDevice
+        sign.terminationHandler = { finished in
+            guard finished.terminationStatus == 0 else { return }
+            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: app.path)
+            LSRegisterURL(app as CFURL, true)
+        }
+        try? sign.run()
     }
 
     func removeShortcut(for programID: UUID, in prefix: Prefix) {
@@ -1184,13 +1262,18 @@ final class AppModel: ObservableObject {
             }
             return
         }
+        let driverTrace = LaunchPlanner.requestsDriverTrace(in: prefix, for: program) && !isOnRunner(prefix)
+        if driverTrace, selection == prefix.id { wineAheadTask?.cancel() }
         // The Mac folders the prefix links to: macOS asks FineWine, before the program starts.
         Task {
-            // A prefix on an older FineWine runtime is offered the newest one first.
-            let prefix = await offerRuntimeUpgrade(for: prefix)
-            guard let ready = await MacFolderPermissions.shared.prepare(toStart: program.name, in: prefix),
-                  let current = ready.program(id: program.id) else { return }
-            start(current, in: ready, memoryTrace: memoryTrace)
+            await withDriverTraceLaunch(driverTrace, in: prefix) {
+                // Keep the existing runtime upgrade flow. If accepted, its Wine work can
+                // start the host before the launch; in that case the launch log warns.
+                let prefix = await offerRuntimeUpgrade(for: prefix)
+                guard let ready = await MacFolderPermissions.shared.prepare(toStart: program.name, in: prefix),
+                      let current = ready.program(id: program.id) else { return }
+                start(current, in: ready, memoryTrace: memoryTrace, driverTrace: driverTrace)
+            }
         }
     }
 
@@ -1233,24 +1316,37 @@ final class AppModel: ObservableObject {
 
     func runCommand(_ program: Program, in prefix: Prefix, log: CommandLog?) {
         ShaderPreparationScheduler.shared.stop()
+        let driverTrace = LaunchPlanner.requestsDriverTrace(in: prefix, for: program, commandLog: log) && !isOnRunner(prefix)
+        if driverTrace, selection == prefix.id { wineAheadTask?.cancel() }
         Task {
-            guard let ready = await MacFolderPermissions.shared.prepare(toStart: program.name, in: prefix) else { return }
-            start(program, in: ready, memoryTrace: false, commandLog: log)
+            await withDriverTraceLaunch(driverTrace, in: prefix) {
+                guard let ready = await MacFolderPermissions.shared.prepare(toStart: program.name, in: prefix),
+                      !Task.isCancelled else { return }
+                start(program, in: ready, memoryTrace: false, driverTrace: driverTrace, commandLog: log)
+            }
         }
     }
 
-    private func start(_ program: Program, in prefix: Prefix, memoryTrace: Bool, commandLog: CommandLog? = nil) {
+    private func withDriverTraceLaunch(_ driverTrace: Bool, in prefix: Prefix, _ body: @MainActor () async -> Void) async {
+        if driverTrace {
+            await service.withWineAheadPaused(in: prefix, body)
+        } else {
+            await body()
+        }
+    }
+
+    private func start(_ program: Program, in prefix: Prefix, memoryTrace: Bool, driverTrace: Bool, commandLog: CommandLog? = nil) {
         let box = PIDBox()
         let prefixID = prefix.id
         // The icon of the program's shortcut app, when it has one: that is the program's own.
         let icon = program.shortcutPath.flatMap { FileManager.default.fileExists(atPath: $0) ? NSWorkspace.shared.icon(forFile: $0) : nil }
-        // On a runner the program's window is in the VM, not a Wine window: the runner's own
-        // loading window (`runnerEvents`) is shown while the VM gets ready.
+        // A runner reports its own startup progress through `runnerEvents`.
         let onRunner = isOnRunner(prefix)
         let status = onRunner ? nil : startingStatus(program.name, icon: icon, in: prefix)
         do {
             let pid = try service.launch(program, in: prefix, memoryTrace: memoryTrace, commandLog: commandLog,
-                                         runnerEvents: onRunner ? runnerEvents(starting: program.name) : nil, onExit: exitHandler(prefixID: prefix.id, pidBox: box) { code in
+                                         runnerEvents: onRunner ? runnerEvents(starting: program.name, in: prefix) : nil,
+                                         onExit: exitHandler(prefixID: prefix.id, pidBox: box) { code in
                 StatusSplash.shared.hide(status)
                 AppModel.shared.adoptNewPrograms(in: prefixID)
                 if program.isCommand, !onRunner, code != 0 {
@@ -1259,8 +1355,8 @@ final class AppModel: ObservableObject {
             })
             box.pid = pid
             track(pid, in: prefix.id)
-            if allowsWineAhead(prefix) { warmPrefixes.insert(prefix.id) }
-            if !program.isCommand { notePlaying(program, in: prefix) }
+            if !driverTrace, !prefix.isFEXMetadataPrefix, allowsWineAhead(prefix) { warmPrefixes.insert(prefix.id) }
+            notePlaying(program, in: prefix)
         } catch {
             StatusSplash.shared.hide(status)
             show(error, title: tr("dialog.err_prog_start", program.name))
@@ -1271,6 +1367,12 @@ final class AppModel: ObservableObject {
     /// (light to dark, or a new accent colour), the styling is brought up to date first so the
     /// tool opens matching the Mac.
     func open(_ tool: WineTool, in prefix: Prefix) async {
+        // Appearance refresh imports registry settings through Wine. Keep the requested tool
+        // as the first client during a driver-trace launch.
+        if LaunchPlanner.requestsDriverTrace(in: prefix), !isOnRunner(prefix) {
+            launch(tool, in: prefix)
+            return
+        }
         var current = prefix
         let appearance = currentAppearance
         if service.needsAppearanceRefresh(prefix, current: appearance),
@@ -1290,7 +1392,8 @@ final class AppModel: ObservableObject {
         let status = onRunner ? nil : startingStatus(tool.displayName, in: prefix)
         do {
             let pid = try service.launch(tool: tool, in: prefix,
-                                         runnerEvents: onRunner ? runnerEvents(starting: tool.displayName) : nil, onExit: exitHandler(prefixID: prefix.id, pidBox: box) { _ in
+                                         runnerEvents: onRunner ? runnerEvents(starting: tool.displayName, in: prefix) : nil,
+                                         onExit: exitHandler(prefixID: prefix.id, pidBox: box) { _ in
                 StatusSplash.shared.hide(status)
             })
             box.pid = pid
@@ -1301,8 +1404,34 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Finder and Run File may select an installed FEX program. It needs its sibling
+    /// DLLs and data: launch by guest path, never copy the EXE into installer staging.
+    func runOpenedFile(_ url: URL, in prefix: Prefix) async {
+        let available = runtimes
+        let choice = await Task.detached(priority: .userInitiated) {
+            OpenedFilePresenter.launchChoice(for: url, in: prefix, runtimes: available)
+        }.value
+        guard !Task.isCancelled else { return }
+        guard let current = OpenedFilePresenter.currentPrefix(prefix, in: self),
+              runtime(for: current) == available.runtime(forPrefixRuntimeID: prefix.metadata.runtimeID),
+              prefixes.filter({ $0.id == current.id }).count == 1, let choice else {
+            OpenedFilePresenter.report(url.lastPathComponent, in: self)
+            return
+        }
+        switch choice {
+        case .external: runInstaller(url, in: current)
+        case .installed(let program):
+            ShaderPreparationScheduler.shared.stop()
+            start(program, in: current, memoryTrace: false, driverTrace: false)
+        }
+    }
+
     /// Runs an installer, then looks for the programs it added.
     func runInstaller(_ url: URL, in prefix: Prefix) {
+        guard !DarwinFEXDrive.isInState(url) else {
+            OpenedFilePresenter.report(url.lastPathComponent, in: self)
+            return
+        }
         // A 32-bit installer made with NSIS is carried out by FineWine itself, as before. Any
         // other 32-bit program is run when the prefix's runtime can run 32-bit programs, and
         // explained when it cannot.
@@ -1323,7 +1452,8 @@ final class AppModel: ObservableObject {
         let status = onRunner ? nil : startingStatus(url.deletingPathExtension().lastPathComponent, in: prefix)
         do {
             let pid = try service.launch(executable: url, in: prefix,
-                                         runnerEvents: onRunner ? runnerEvents(starting: url.lastPathComponent) : nil, onExit: exitHandler(prefixID: prefixID, pidBox: box) { _ in
+                                         runnerEvents: onRunner ? runnerEvents(starting: url.lastPathComponent, in: prefix) : nil,
+                                         onExit: exitHandler(prefixID: prefixID, pidBox: box) { _ in
                 StatusSplash.shared.hide(status)
                 AppModel.shared.adoptNewPrograms(in: prefixID)
             })
@@ -1428,6 +1558,7 @@ final class AppModel: ObservableObject {
     // MARK: Runtimes
 
     func addRuntime(from folder: URL) {
+        if requestFEXRuntimeInstall(from: folder) { return }
         do {
             // A folder with a runtime.json is a packaged FineWine runtime and is copied in;
             // any other Wine folder is used where it is.
@@ -1519,63 +1650,73 @@ final class AppModel: ObservableObject {
         replace(renamed)
     }
 
-    /// Runs a Windows executable or installer opened from Finder: straight away when it lives
-    /// in a prefix; otherwise in a new prefix named after it, or wherever the user says,
-    /// depending on `openedFilePolicy`.
-    func open(executable url: URL) {
+    /// Resolve the Finder policy exactly once. All prefixes participate in ownership,
+    /// but only listed, idle and compatible prefixes may be offered for an outside file.
+    func open(executable url: URL) async {
         reload()
-        switch WindowsExecutable.route(for: url, prefixes: prefixes) {
-        case .unsupported:
-            alert = AppAlert(title: tr("dialog.cant_open_title", url.lastPathComponent),
-                             message: tr("dialog.cant_open_msg"))
-            openMainWindow()
-        case .run(let prefix):
-            runInstaller(url, in: prefix)
-            if alert != nil { openMainWindow() }
-        case .needsPrefix, .choose:
-            let hint = InstallName.prefixHint(for: url, existing: prefixes.map(\.name) + pendingPrefixNames)
-            let name = hint.name
-            if openedFilePolicy == .autoCreate {
-                run(url, inNewPrefixNamed: name, renameAfterInstall: !hint.isFromInstaller)
-            } else {
-                switch Panels.choosePrefix(for: url, newPrefixName: name, from: prefixes, preselected: selection) {
-                case .none: return
-                case .new: run(url, inNewPrefixNamed: name, renameAfterInstall: !hint.isFromInstaller)
-                case .existing(let prefix):
-                    runInstaller(url, in: prefix)
-                    if alert != nil { openMainWindow() }
-                }
-            }
-        }
-    }
-
-    /// Makes a prefix for an opened file, with the first usable runtime (the built-in one when
-    /// the app has it), and runs the file in it. No window is opened for this: the program's
-    /// own window is what the user is waiting for. The menu bar panel, and the manager window
-    /// if it happens to be open, say what is being set up; only a failure opens the manager.
-    private func run(_ url: URL, inNewPrefixNamed name: String, renameAfterInstall: Bool) {
-        guard let runtime = usableWineRuntimes.first else {
-            alert = AppAlert(title: tr("dialog.no_runtime_title"),
-                             message: tr("dialog.no_runtime_msg", url.lastPathComponent))
-            openMainWindow()
-            return
-        }
-        pendingPrefixNames.append(name)
-        Task { @MainActor in
+        let policy = openedFilePolicy, all = prefixes, available = runtimes
+        let listed = Set(listedPrefixes.map(\.id))
+        let busyIDs = Set(all.filter { !canOpenFile(in: $0) }.map(\.id))
+        let (route, hint) = await Task.detached(priority: .userInitiated) { () -> (OpenedFileRoute, InstallName.Hint?) in
+            let route = policy.route(for: url, prefixes: all, runtimes: available, excluding: busyIDs, listed: listed)
+            guard route.offersCreation else { return (route, nil) }
+            return (route, InstallName.prefixHint(for: url, existing: []))
+        }.value
+        guard !Task.isCancelled else { return }
+        let name = hint.map { InstallName.unique($0.name, among: prefixes.map(\.name) + pendingPrefixNames) }
+        guard let destination = OpenedFilePresenter.choose(route, for: url, newPrefixName: name,
+                                                           runtimes: available, in: self) else { return }
+        switch destination {
+        case .existing(let prefix):
+            await runOpenedFile(url, in: prefix)
+        case .new(let runtime, let target):
+            guard let hint else { return }
+            // Another Finder event may have reserved this name during the modal picker.
+            let name = InstallName.unique(hint.name, among: prefixes.map(\.name) + pendingPrefixNames)
+            pendingPrefixNames.append(name)
             settingUpPrefixName = name
-            // What a game needs is applied by itself (GameFixes), from the programs the
-            // installer leaves in the prefix: nothing depends on the installer's name.
-            let created = await createPrefix(name: name, runtime: runtime)
-            pendingPrefixNames.removeAll { $0 == name }
-            settingUpPrefixName = pendingPrefixNames.first
-            guard created, let prefix = prefixes.first(where: { $0.name == name }) else {
-                openMainWindow()      // the reason is in an alert, which the manager window shows
+            defer {
+                pendingPrefixNames.removeAll { $0 == name }
+                settingUpPrefixName = pendingPrefixNames.first
+            }
+            guard let created = await makePrefix(name: name, runtime: runtime, runnerTarget: target) else {
+                openMainWindow()
                 return
             }
-            selection = prefix.id
-            if renameAfterInstall { guessedPrefixNames[prefix.id] = name }
-            runInstaller(url, in: prefix)
-            if alert != nil { openMainWindow() }
+            guard let current = OpenedFilePresenter.currentPrefix(created, in: self),
+                  current.metadata.runtimeID == runtime.id, current.metadata.runnerTarget == target,
+                  self.runtime(for: current) == runtime else {
+                OpenedFilePresenter.report(url.lastPathComponent, in: self)
+                return
+            }
+            if !runtime.isRunner && !hint.isFromInstaller { guessedPrefixNames[current.id] = name }
+            runInstaller(url, in: current)
+        }
+        if alert != nil { openMainWindow() }
+    }
+
+    /// The FEX runner holds an exclusive launch lock. A running Wine prefix, on the
+    /// other hand, can open a second program and must remain in the picker.
+    func canOpenFile(in prefix: Prefix) -> Bool {
+        busy[prefix.id] == nil && (prefix.metadata.runtimeID != RuntimeStore.fexRunnerID || !isRunning(prefix))
+    }
+
+    func canShowDriveC(_ prefix: Prefix) -> Bool {
+        !prefix.isFEXMetadataPrefix || (FEXProgramDraft.supports(prefix.metadata) && canOpenFile(in: prefix))
+    }
+
+    /// An FEX metadata directory has no Wine drive_c. Resolve the owning state
+    /// off the UI thread, then re-check the selection before handing it to Finder.
+    func showDriveC(_ prefix: Prefix) {
+        Task {
+            let drive = await Task.detached(priority: .userInitiated) {
+                prefix.isFEXMetadataPrefix ? DarwinFEXDrive.url(for: prefix) : prefix.driveC
+            }.value
+            guard let current = self.prefix(prefix.id), OpenedFilePresenter.sameTarget(prefix, current),
+                  canShowDriveC(current), let drive, NSWorkspace.shared.open(drive) else {
+                show(FineWineError(tr("error.destination_unavailable")), title: tr("context.show_drive_c"))
+                return
+            }
         }
     }
 
@@ -1792,9 +1933,10 @@ enum Panels {
     /// Asks for a name in a small dialog. Nil when cancelled or left empty.
     /// `allowUnchanged` accepts the suggested name as it is (for a new thing, not a rename).
     @MainActor static func askForName(title: String, current: String, action: String? = nil, placeholder: String? = nil,
-                                      allowUnchanged: Bool = false) -> String? {
+                                      allowUnchanged: Bool = false, message: String? = nil) -> String? {
         let alert = NSAlert()
         alert.messageText = title
+        if let message { alert.informativeText = message }
         let field = NSTextField(string: current)
         field.placeholderString = placeholder
         field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
@@ -1829,38 +1971,6 @@ enum Panels {
         panel.canChooseDirectories = shellTarget
         panel.directoryURL = directory
         return panel.runModal() == .OK ? panel.url : nil
-    }
-
-    enum PrefixChoice {
-        case new
-        case existing(Prefix)
-    }
-
-    /// Asks where a file opened from Finder should run: in a new prefix with the given name
-    /// (the first choice, and the one selected), or in one that exists. Returns `nil` on Cancel.
-    @MainActor static func choosePrefix(for file: URL, newPrefixName: String, from prefixes: [Prefix],
-                                        preselected: UUID?) -> PrefixChoice? {
-        let alert = NSAlert()
-        alert.messageText = tr("dialog.run_with_finewine_title", file.lastPathComponent)
-        alert.informativeText = tr("dialog.run_with_finewine_msg")
-        alert.addButton(withTitle: tr("dialog.run_btn"))
-        alert.addButton(withTitle: tr("app.cancel"))
-        let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 320, height: 26), pullsDown: false)
-        // Items are added one by one: addItems(withTitles:) drops titles that repeat.
-        popup.menu?.addItem(NSMenuItem(title: tr("dialog.new_prefix_popup", newPrefixName), action: nil, keyEquivalent: ""))
-        if !prefixes.isEmpty { popup.menu?.addItem(.separator()) }
-        for prefix in prefixes {
-            let item = NSMenuItem(title: prefix.name, action: nil, keyEquivalent: "")
-            item.representedObject = prefix.id
-            popup.menu?.addItem(item)
-        }
-        popup.selectItem(at: 0)
-        alert.accessoryView = popup
-        NSApp.activate()
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        guard let id = popup.selectedItem?.representedObject as? UUID,
-              let prefix = prefixes.first(where: { $0.id == id }) else { return .new }
-        return .existing(prefix)
     }
 
     /// Asks for a file to take a program's icon from: a picture, or a Windows program,

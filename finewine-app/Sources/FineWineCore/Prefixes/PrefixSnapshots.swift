@@ -1,7 +1,6 @@
 import Foundation
 
-/// A saved copy of a prefix as it was at one moment, Windows files and FineWine's settings for
-/// it included, which the prefix can be put back to.
+/// A saved copy of a prefix folder. Legacy FEX metadata copies are not restorable snapshots.
 ///
 /// A snapshot is an ordinary folder, so it can be found in Finder and copied anywhere:
 /// `<FineWine>/Snapshots/<prefix folder>/<date and time>/`, holding `snapshot.json` (this) and
@@ -21,6 +20,11 @@ public struct PrefixSnapshot: Codable, Equatable, Identifiable, Sendable {
     /// Where it is, filled in when it is read.
     public var directory = URL(fileURLWithPath: "/")
     public var place: PrefixPlace = .thisMac
+    /// Old FEX copies remain discoverable, but do not contain the runner's Windows state.
+    /// Derived when listing, never trusted instead of checking the contents at restore time.
+    public internal(set) var isFEXMetadataOnly = false
+    /// Only set after opening the versioned guest payload. A JSON flag cannot opt a backup in.
+    public internal(set) var isFEXSnapshot = false
 
     enum CodingKeys: String, CodingKey { case id, prefixID, prefixName, note, createdAt, bytes }
 
@@ -37,6 +41,41 @@ public struct PrefixSnapshot: Codable, Equatable, Identifiable, Sendable {
     public var contents: URL { directory.appendingPathComponent(PrefixStore.snapshotContentsName, isDirectory: true) }
 }
 
+private extension SnapshotDirectory {
+    enum Contents {
+        case wine(Data)
+        case fex
+    }
+
+    func header() throws -> PrefixSnapshot {
+        let data = try read(PrefixStore.snapshotInfoName, limit: 1 << 20)
+        return try PrefixStore.snapshotDecoder.decode(PrefixSnapshot.self, from: data)
+    }
+
+    func checkHeader(_ snapshot: PrefixSnapshot) throws {
+        let current = try header()
+        guard current.id == snapshot.id, current.prefixID == snapshot.prefixID, current.bytes == snapshot.bytes else {
+            throw FineWineError(tr("snapshot.err_damaged"))
+        }
+    }
+
+    /// Only a positive identification of Wine permits shared permissions. Even a dangling
+    /// link counts as an FEX marker; a failed probe is never evidence that a marker is absent.
+    func contents(for snapshot: PrefixSnapshot) throws -> Contents {
+        if snapshot.isFEXSnapshot || snapshot.isFEXMetadataOnly { return .fex }
+        if try exists(DarwinFEXSnapshot.payload) { return .fex }
+        let entry = try directory(PrefixStore.snapshotContentsName)
+        if try entry.exists(DarwinFEXSnapshot.sentinel) { return .fex }
+
+        // Legacy FEX copies have only finewine.json. Recognise them even if other settings
+        // are unreadable, and use these same no-follow bytes for an ordinary Wine restore.
+        struct Identity: Decodable { let runtimeID: String? }
+        let data = try entry.read(PrefixStore.metadataName, limit: 16 << 20)
+        let identity = try PrefixStore.decoder.decode(Identity.self, from: data)
+        return identity.runtimeID == RuntimeStore.fexRunnerID ? .fex : .wine(data)
+    }
+}
+
 extension PrefixStore {
     public static let snapshotsName = "Snapshots"
     static let snapshotInfoName = "snapshot.json"
@@ -44,14 +83,14 @@ extension PrefixStore {
     /// Room kept free beyond the copy itself, so a move or snapshot never fills a drive.
     static let copyMargin: Int64 = 200_000_000
 
-    private static var snapshotEncoder: JSONEncoder {
+    static var snapshotEncoder: JSONEncoder {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
         return encoder
     }
 
-    private static var snapshotDecoder: JSONDecoder {
+    static var snapshotDecoder: JSONDecoder {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         return decoder
@@ -71,7 +110,7 @@ extension PrefixStore {
         var isIdle: Bool { lock.withLock { count == 0 } }
     }
 
-    private func longOperation<T>(_ body: () throws -> T) rethrows -> T {
+    func longOperation<T>(_ body: () throws -> T) rethrows -> T {
         Self.activity.begin()
         defer { Self.activity.end() }
         return try body()
@@ -105,6 +144,12 @@ extension PrefixStore {
         throw FineWineError(tr("move.err_low_space", placeName(place), format(free), format(needed)))
     }
 
+    // An interrupted FEX move/restore can leave the only metadata for a UUID here. Do not
+    // discard or relocate it on startup, or reuse its path for another operation.
+    private func containsFEXWork(_ folder: URL) -> Bool {
+        hasFEXMetadata(at: folder) || hasFEXMetadata(at: folder.appendingPathComponent(Self.snapshotContentsName))
+    }
+
     /// Copies a folder next to where it has to end up, then swaps it in, so a failure or a
     /// cancel at any point leaves the original as it was. `replacing` is put aside while the
     /// swap is made and deleted afterwards.
@@ -117,6 +162,7 @@ extension PrefixStore {
         progress.setTotal(size.bytes)
         if !sameVolume(source, folder) { try checkSpace(for: size.allocated, in: folder, place: place) }
         let staging = folder.appendingPathComponent(".copying-" + final.lastPathComponent, isDirectory: true)
+        guard !containsFEXWork(staging) else { throw FineWineError(tr("error.path_exists", staging.path)) }
         try? fm.removeItem(at: staging)
         try FolderCopy.copy(source, to: staging, progress: progress)
         guard let prefix else {
@@ -126,8 +172,9 @@ extension PrefixStore {
         let old = prefix.directory
         let aside = old.deletingLastPathComponent().appendingPathComponent(".leaving-" + old.lastPathComponent,
                                                                             isDirectory: true)
-        try? fm.removeItem(at: aside)
         do {
+            guard !containsFEXWork(aside) else { throw FineWineError(tr("error.path_exists", aside.path)) }
+            try? fm.removeItem(at: aside)
             try SteamAutoCloud.prepareRestore(over: prefix, staging: staging)
             try fm.moveItem(at: old, to: aside)
         } catch { try? fm.removeItem(at: staging); throw error }
@@ -148,18 +195,29 @@ extension PrefixStore {
         guard Self.activity.isIdle else { return }
         let fm = FileManager.default
         var folders = availableFolders().map(\.folder)
+        if let states = try? fexSnapshotStates ?? DarwinFEXShaderCaches() {
+            DarwinFEXMoveTransaction.recover(in: states.root, folders: folders)
+        }
         for place in [PrefixPlace.thisMac] + drives.drives.map({ PrefixPlace.drive($0.uuid) }) + drives.customFolders.map({ PrefixPlace.customFolder($0) }) {
             guard let snapshots = snapshotsFolder(for: place) else { continue }
             folders.append(snapshots)
             folders += ((try? fm.contentsOfDirectory(at: snapshots, includingPropertiesForKeys: nil)) ?? [])
         }
-        let present = Set(list().map(\.id))
+        let prefixes = list()
+        for prefix in prefixes where FEXProgramDraft.supports(prefix.metadata) {
+            try? recoverFEXRestore(of: prefix)
+        }
+        let present = Set(prefixes.map(\.id))
         for folder in folders {
             for item in (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] {
                 let name = item.lastPathComponent
-                if name.hasPrefix(".copying-") {
+                if name.hasPrefix(DarwinFEXDuplicate.Stage.stagingName("")) {
+                    try? DarwinFEXSnapshotWork.cleanUnpublished(item, states: fexSnapshotStates ?? DarwinFEXShaderCaches())
+                } else if name.hasPrefix(".copying-") {
+                    if containsFEXWork(item) { continue }
                     try? fm.removeItem(at: item)
                 } else if name.hasPrefix(".leaving-") {
+                    if containsFEXWork(item) { continue }
                     let original = folder.appendingPathComponent(String(name.dropFirst(".leaving-".count)), isDirectory: true)
                     if let prefix = load(directory: item), !present.contains(prefix.id),
                        !fm.fileExists(atPath: original.path) {
@@ -179,6 +237,10 @@ extension PrefixStore {
     /// volumes the prefix is copied and the original deleted only once the copy is complete.
     public func move(_ prefix: Prefix, to place: PrefixPlace, progress: CopyProgress = CopyProgress()) throws -> Prefix {
         try longOperation {
+            if prefix.isFEXMetadataPrefix {
+                return try fexSnapshotOperation { try moveFEX(prefix, to: place, progress: progress) }
+            }
+            try requireDirectoryOperation(prefix)
             guard place != prefix.place else { throw FineWineError(tr("move.err_already_there", prefix.name, placeName(place))) }
             guard let folder = drives.prefixesFolder(for: place) else {
                 throw FineWineError(tr("location.err_not_connected", placeName(place)))
@@ -233,20 +295,38 @@ extension PrefixStore {
         }
     }
 
+    static func snapshotName(at date: Date, exists: (String) throws -> Bool) rethrows -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        let base = formatter.string(from: date)
+        var name = base, counter = 2
+        while try exists(name) {
+            name = base + " \(counter)"
+            counter += 1
+        }
+        return name
+    }
+
     /// Every snapshot on this Mac and on the drives plugged in, newest first.
     public func snapshots() -> [PrefixSnapshot] {
-        let fm = FileManager.default
         var out: [PrefixSnapshot] = []
+        var seen = Set<String>()
         for place in [PrefixPlace.thisMac] + drives.drives.map({ PrefixPlace.drive($0.uuid) }) + drives.customFolders.map({ PrefixPlace.customFolder($0) }) {
-            guard let root = snapshotsFolder(for: place) else { continue }
-            for group in (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
-            where !group.lastPathComponent.hasPrefix(".") {
-                for folder in (try? fm.contentsOfDirectory(at: group, includingPropertiesForKeys: nil)) ?? []
-                where !folder.lastPathComponent.hasPrefix(".") {
-                    guard let data = try? Data(contentsOf: folder.appendingPathComponent(Self.snapshotInfoName)),
-                          var snapshot = try? Self.snapshotDecoder.decode(PrefixSnapshot.self, from: data) else { continue }
-                    snapshot.directory = folder
+            guard let root = snapshotsFolder(for: place), seen.insert(root.standardizedFileURL.path).inserted,
+                  let storage = try? SnapshotDirectory(root) else { continue }
+            for groupName in (try? storage.names()) ?? [] where !groupName.hasPrefix(".") {
+                guard let group = try? storage.directory(groupName) else { continue }
+                let groupURL = root.appendingPathComponent(groupName, isDirectory: true)
+                for name in (try? group.names()) ?? [] where !name.hasPrefix(".") {
+                    guard let directory = try? group.directory(name), var snapshot = try? directory.header(),
+                          let contents = try? directory.contents(for: snapshot) else { continue }
+                    snapshot.directory = groupURL.appendingPathComponent(name, isDirectory: true)
                     snapshot.place = place
+                    if case .fex = contents {
+                        snapshot.isFEXSnapshot = (try? DarwinFEXSnapshot.open(snapshot, store: self)) != nil
+                        snapshot.isFEXMetadataOnly = !snapshot.isFEXSnapshot
+                    }
                     out.append(snapshot)
                 }
             }
@@ -263,6 +343,10 @@ extension PrefixStore {
     public func takeSnapshot(of prefix: Prefix, note: String = "", on place: PrefixPlace? = nil,
                              progress: CopyProgress = CopyProgress()) throws -> PrefixSnapshot {
         try longOperation {
+            if prefix.isFEXMetadataPrefix {
+                return try takeFEXSnapshot(of: prefix, note: note, on: place ?? prefix.place, progress: progress)
+            }
+            try requireDirectoryOperation(prefix)
             let place = place ?? prefix.place
             guard let root = snapshotsFolder(for: place) else {
                 throw FineWineError(tr("location.err_not_connected", placeName(place)))
@@ -270,18 +354,12 @@ extension PrefixStore {
             let fm = FileManager.default
             let group = root.appendingPathComponent(prefix.directory.lastPathComponent, isDirectory: true)
             try fm.createDirectory(at: group, withIntermediateDirectories: true)
+            let destination = try SnapshotDirectory(group)
             let created = Self.now()
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
-            var folderName = formatter.string(from: created)
-            var counter = 2
-            while fm.fileExists(atPath: group.appendingPathComponent(folderName).path) {
-                folderName = formatter.string(from: created) + " \(counter)"
-                counter += 1
-            }
+            let folderName = try Self.snapshotName(at: created, exists: destination.exists)
             let folder = group.appendingPathComponent(folderName, isDirectory: true)
             let staging = group.appendingPathComponent(".copying-" + folderName, isDirectory: true)
+            guard !containsFEXWork(staging) else { throw FineWineError(tr("error.path_exists", staging.path)) }
             try? fm.removeItem(at: staging)
             try fm.createDirectory(at: staging, withIntermediateDirectories: false)
             let size = FolderCopy.measure(prefix.directory)
@@ -306,6 +384,25 @@ extension PrefixStore {
         }
     }
 
+    /// A snapshot can outlive the original prefix or predate a runtime change. Check its own
+    /// finewine.json, not the name, the snapshot header or the currently selected runtime.
+    @discardableResult
+    public func restorablePrefix(in snapshot: PrefixSnapshot) throws -> Prefix {
+        guard let directory = try? SnapshotDirectory(snapshot.directory),
+              let contents = try? directory.contents(for: snapshot) else {
+            throw FineWineError(tr("snapshot.err_damaged"))
+        }
+        switch contents {
+        case .fex:
+            return try DarwinFEXSnapshot.open(snapshot, store: self).prefix
+        case .wine(let data):
+            guard (try? directory.checkHeader(snapshot)) != nil,
+                  let metadata = try? Self.decoder.decode(PrefixMetadata.self, from: data),
+                  metadata.id == snapshot.prefixID else { throw FineWineError(tr("snapshot.err_damaged")) }
+            return Prefix(metadata: metadata, directory: snapshot.contents)
+        }
+    }
+
     /// Puts a prefix back the way it was in a snapshot: its files, its settings and its
     /// programs. It keeps its current name, id and place. The prefix's current state is
     /// replaced; take a snapshot of it first to keep it.
@@ -313,7 +410,12 @@ extension PrefixStore {
                         progress: CopyProgress = CopyProgress()) throws -> Prefix {
         try longOperation {
             guard snapshot.prefixID == prefix.id else { throw FineWineError(tr("snapshot.err_other_prefix")) }
-            guard var restored = load(directory: snapshot.contents) else { throw FineWineError(tr("snapshot.err_damaged")) }
+            if prefix.isFEXMetadataPrefix {
+                return try restoreFEXSnapshot(snapshot, over: prefix, keepingCurrent: false, progress: progress).prefix
+            }
+            try requireDirectoryOperation(prefix)
+            var restored = try restorablePrefix(in: snapshot)
+            try requireDirectoryOperation(restored)
             // Tags organise prefixes; they are not part of what a snapshot puts back. Read
             // from the folder, as the `prefix` value may be older than a change of tags.
             let currentTags = load(directory: prefix.directory)?.metadata.tagIDs ?? prefix.metadata.tagIDs
@@ -337,10 +439,13 @@ extension PrefixStore {
             guard !takenNames().contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) else {
                 throw FineWineError(tr("error.prefix_exists", name))
             }
-            guard var made = load(directory: snapshot.contents) else { throw FineWineError(tr("snapshot.err_damaged")) }
+            var made = try restorablePrefix(in: snapshot)
             let place = drives.prefixesFolder(for: snapshot.place) == nil ? PrefixPlace.thisMac : snapshot.place
             guard let folder = drives.prefixesFolder(for: place) else {
                 throw FineWineError(tr("location.err_not_connected", placeName(place)))
+            }
+            if made.isFEXMetadataPrefix {
+                return try restoreNewFEXSnapshot(snapshot, name: name, place: place, folder: folder, progress: progress)
             }
             made.metadata.id = UUID()
             made.metadata.name = name
@@ -365,18 +470,32 @@ extension PrefixStore {
 
     /// Deletes a snapshot for good. Refuses anything outside a Snapshots folder of FineWine's.
     public func deleteSnapshot(_ snapshot: PrefixSnapshot) throws {
-        let path = snapshot.directory.standardizedFileURL.path
-        let roots = ([PrefixPlace.thisMac] + drives.drives.map { PrefixPlace.drive($0.uuid) } + drives.customFolders.map { PrefixPlace.customFolder($0) }).compactMap(snapshotsFolder(for:))
-        guard roots.contains(where: { path.hasPrefix($0.standardizedFileURL.path + "/") }),
-              FileManager.default.fileExists(atPath: snapshot.directory.appendingPathComponent(Self.snapshotInfoName).path) else {
-            throw FineWineError(tr("snapshot.err_outside"))
-        }
-        let fm = FileManager.default
-        try fm.removeItem(at: snapshot.directory)
-        // The prefix's folder in Snapshots goes too once it is empty.
-        let group = snapshot.directory.deletingLastPathComponent()
-        if ((try? fm.contentsOfDirectory(atPath: group.path)) ?? ["x"]).filter({ $0 != ".DS_Store" }).isEmpty {
-            try? fm.removeItem(at: group)
-        }
+        do {
+            let groupURL = snapshot.directory.deletingLastPathComponent()
+            let groupName = groupURL.lastPathComponent, name = snapshot.directory.lastPathComponent
+            guard let root = snapshotsFolder(for: snapshot.place),
+                  snapshot.place == .thisMac || availableFolders().contains(where: { $0.place == snapshot.place }),
+                  !groupName.hasPrefix("."), !name.hasPrefix("."),
+                  try DarwinFEXLocalDirectory.path(snapshot.directory) == DarwinFEXLocalDirectory.path(root) + "/" + groupName + "/" + name
+            else { throw FineWineError(tr("snapshot.err_outside")) }
+            let storage = try SnapshotDirectory(root)
+            let parent = try storage.directory(groupName)
+            let archive = try parent.directory(name)
+            switch try archive.contents(for: snapshot) {
+            case .fex:
+                let folder = try checkedSnapshotFolder(snapshot, exclusive: true)
+                let group = try DarwinFEXLocalDirectory(groupURL)
+                try group.removeTree(name, matching: folder)
+            case .wine:
+                try archive.lockForDeletion()
+                try archive.checkHeader(snapshot)
+                guard case .wine = try archive.contents(for: snapshot) else { throw FineWineError(tr("snapshot.err_damaged")) }
+                try storage.verify(groupName, matching: parent)
+                try parent.removeWineTree(name, matching: archive)
+            }
+            // Never remove a replacement group or a sibling added by a concurrent writer.
+            try? storage.removeEmptyDirectory(groupName, matching: parent)
+        } catch let error as FineWineError { throw error }
+        catch { throw FineWineError(tr("snapshot.err_outside")) }
     }
 }
