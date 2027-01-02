@@ -10,18 +10,24 @@ after its own), staging reads and writes, and the dynamic resources the
 nested list renames, which only the nested list recycles. Lists without
 nesting run the same code as before. No switch turns this off.
 
+After a nested list renamed a dynamic resource, the enclosing context holds no
+allocation of its own for it: a NO_OVERWRITE map returns E_INVALIDARG until the
+next DISCARD map (Windows may well accept it; not checked), and
+UpdateSubresource1 with D3D11_COPY_NO_OVERWRITE copies through the GPU instead
+of asserting.
+
 tests/runtime/d3d11-nested-command-list.c checks a cleared target, occlusion
 counts before, inside and after the nested list, an event, a staging write, a
-renamed dynamic buffer, restored and default state, three executions and a
+renamed dynamic buffer, an append to it, restored and default state, three executions and a
 released nested list, against the same work without nesting. The nested cases
 failed before and pass after, on ARM64 and x64. No game was run for this
 change.
 
 diff --git a/src/d3d11/d3d11_context_def.cpp b/src/d3d11/d3d11_context_def.cpp
-index 9fe262f..77011e5 100644
+index a49dd16..6252eed 100644
 --- a/src/d3d11/d3d11_context_def.cpp
 +++ b/src/d3d11/d3d11_context_def.cpp
-@@ -395,8 +395,54 @@ public:
+@@ -396,8 +396,54 @@ public:
  
    void
    STDMETHODCALLTYPE
@@ -79,10 +85,23 @@ index 9fe262f..77011e5 100644
  
    HRESULT 
 diff --git a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
-index 0033218..9eba0d2 100644
+index d3de127..7a9f7eb 100644
 --- a/src/d3d11/d3d11_context_impl.cpp
 +++ b/src/d3d11/d3d11_context_impl.cpp
-@@ -5448,12 +5448,15 @@ struct used_dynamic_buffer {
+@@ -1226,8 +1226,10 @@ public:
+           Unmap(pDstResource, 0);
+           return;
+         }
+-        if (CopyFlags & D3D11_COPY_NO_OVERWRITE) {
+-          Map(pDstResource, 0, D3D11_MAP_WRITE_NO_OVERWRITE, 0, &mapped);
++        // Fails on a deferred context that holds no allocation of its own, e.g. after a nested command
++        // list renamed the buffer: the copy below writes to whichever allocation is current by then
++        if ((CopyFlags & D3D11_COPY_NO_OVERWRITE) &&
++            SUCCEEDED(Map(pDstResource, 0, D3D11_MAP_WRITE_NO_OVERWRITE, 0, &mapped))) {
+           auto [allocation, sub] = GetDynamicBufferAllocation(dynamic);
+           allocation->updateContents(copy_offset, pSrcData, copy_len, sub);
+           Unmap(pDstResource, 0);
+@@ -5436,12 +5438,15 @@ struct used_dynamic_buffer {
    Rc<BufferAllocation> allocation;
    uint32_t suballocation;
    bool latest;
@@ -98,7 +117,7 @@ index 0033218..9eba0d2 100644
  };
  
  class MTLD3D11CommandList : public ManagedDeviceChild<ID3D11CommandList> {
-@@ -5482,12 +5485,14 @@ public:
+@@ -5470,12 +5475,14 @@ public:
  
      while (!used_dynamic_buffers.empty()) {
        auto &buffer = used_dynamic_buffers.back();

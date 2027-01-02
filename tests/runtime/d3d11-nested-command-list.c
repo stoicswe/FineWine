@@ -2,10 +2,11 @@
  * immediate context, the control) or "nested" (through a second deferred context). "state" checks
  * what the nested list must carry with it: its occlusion, event and staging writes, the dynamic
  * buffer it renames and the restored state; "split" runs the same without nesting, as the control.
+ * "append" adds to a dynamic buffer with UpdateSubresource1 after a nested list has renamed it.
  * https://learn.microsoft.com/en-us/windows/win32/api/d3d11/nf-d3d11-id3d11devicecontext-executecommandlist */
 #define COBJMACROS
 #include <windows.h>
-#include <d3d11.h>
+#include <d3d11_1.h>
 #include <d3dcompiler.h>
 #include <stdio.h>
 #include <string.h>
@@ -150,6 +151,42 @@ static int state(int nest) {
   return 0;
 }
 
+static int append(void) {
+  ID3D11DeviceContext *inner, *outer;
+  ID3D11DeviceContext1 *outer1;
+  ID3D11CommandList *inner_list, *outer_list;
+  ID3D11Buffer *dynamic, *seen;
+  D3D11_BUFFER_DESC desc = { 256, D3D11_USAGE_DYNAMIC, D3D11_BIND_VERTEX_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0 };
+  D3D11_BUFFER_DESC read = { 256, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ, 0, 0 };
+  D3D11_BOX box = { 0, 0, 0, 4, 1, 1 };
+  D3D11_MAPPED_SUBRESOURCE map = {0};
+  const DWORD added = 0x33333333;
+
+  CHECK(ID3D11Device_CreateBuffer(device, &desc, NULL, &dynamic));
+  CHECK(ID3D11Device_CreateBuffer(device, &read, NULL, &seen));
+  CHECK(ID3D11Device_CreateDeferredContext(device, 0, &inner));
+  CHECK(ID3D11Device_CreateDeferredContext(device, 0, &outer));
+  CHECK(ID3D11DeviceContext_QueryInterface(outer, &IID_ID3D11DeviceContext1, (void **)&outer1));
+
+  fill(inner, dynamic, 0x22);
+  CHECK(ID3D11DeviceContext_FinishCommandList(inner, FALSE, &inner_list));
+
+  fill(outer, dynamic, 0x11);
+  ID3D11DeviceContext_ExecuteCommandList(outer, inner_list, FALSE);
+  printf("d3d11-nested-command-list: appending\n");
+  ID3D11DeviceContext1_UpdateSubresource1(outer1, (ID3D11Resource *)dynamic, 0, &box, &added, 0, 0,
+                                          D3D11_COPY_NO_OVERWRITE);
+  CHECK(ID3D11DeviceContext_FinishCommandList(outer, FALSE, &outer_list));
+  ID3D11DeviceContext_ExecuteCommandList(ctx, outer_list, FALSE);
+
+  ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)seen, (ID3D11Resource *)dynamic);
+  CHECK(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)seen, 0, D3D11_MAP_READ, 0, &map));
+  EXPECT("appended word", ((DWORD *)map.pData)[0], 0x33333333);
+  EXPECT("word the nested list left", ((DWORD *)map.pData)[1], 0x22222222);
+  ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)seen, 0);
+  return 0;
+}
+
 int main(int argc, char **argv) {
   ID3D11Texture2D *target, *staging;
   const float green[4] = {0, 1, 0, 1};
@@ -166,7 +203,9 @@ int main(int argc, char **argv) {
   desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
   CHECK(ID3D11Device_CreateTexture2D(device, &desc, NULL, &staging));
 
-  if (!strcmp(argv[1], "state") || !strcmp(argv[1], "split")) {
+  if (!strcmp(argv[1], "append")) {
+    if (append()) return 1;
+  } else if (!strcmp(argv[1], "state") || !strcmp(argv[1], "split")) {
     ID3DBlob *vs_blob, *ps_blob;
     if (compile("float4 main(uint i : SV_VertexID) : SV_Position"
                 " { return float4((i & 2) * 2.0 - 1, (i & 1) * 4.0 - 1, 0.5, 1); }", "vs_5_0", &vs_blob) ||

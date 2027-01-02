@@ -1235,13 +1235,13 @@ if [ -d "$RT/lib/dxmt" ]; then
     exe="$WORK/d3dnested-$a.exe"
     if ! "$REPO/build/llvm-mingw/bin/$a-w64-mingw32-clang" -O1 -o "$exe" "$REPO/tests/runtime/d3d11-nested-command-list.c" \
         -ld3d11 -ld3dcompiler -ldxguid -luuid >"$WORK/d3dnested-build.log" 2>&1; then bad="$bad $a did not build;"; continue; fi
-    for args in "nested" "state"; do
+    for args in "nested" "state" "append"; do
       # shellcheck disable=SC2086
       out="$(WINEDLLPATH="$RT/lib/dxmt" perl -e 'alarm 120; exec @ARGV' "$RT/bin/wine" "$exe" $args </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
       case "$out" in "d3d11-nested-command-list: ok"*) ;; *) bad="$bad $a $args: ${out:-no output};" ;; esac
     done
   done
-  if [ -z "$bad" ]; then pass "DXMT executes a command list from a deferred context, with its queries, writes and buffers: ARM64 and x64"
+  if [ -z "$bad" ]; then pass "DXMT executes a command list from a deferred context, with its queries, writes and buffers, and can add to them afterwards: ARM64 and x64"
   else fail "DXMT nested command list:$bad"; fi
 fi
 # Unified-memory DXGI VRAM budget reporting and macOS memory-pressure scaling (dxmt 0021).
