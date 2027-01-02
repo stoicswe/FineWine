@@ -1,0 +1,133 @@
+d3d11: implement ExecuteCommandList on deferred contexts
+
+A deferred context may record the execution of another command list. DXMT
+ended the program (UNIMPLEMENTED "ExecuteCommandList on deferred context").
+
+The enclosing list records a command that replays the nested one, keeps it
+alive for as long as it lives, and takes over what the immediate context has
+to know when it runs: event, timestamp and occlusion queries (renumbered
+after its own), staging reads and writes, and the dynamic resources the
+nested list renames, which only the nested list recycles. Lists without
+nesting run the same code as before. No switch turns this off.
+
+tests/runtime/d3d11-nested-command-list.c checks a cleared target, occlusion
+counts before, inside and after the nested list, an event, a staging write, a
+renamed dynamic buffer, restored and default state, three executions and a
+released nested list, against the same work without nesting. The nested cases
+failed before and pass after, on ARM64 and x64. No game was run for this
+change.
+
+diff --git a/src/d3d11/d3d11_context_def.cpp b/src/d3d11/d3d11_context_def.cpp
+index 9fe262f..77011e5 100644
+--- a/src/d3d11/d3d11_context_def.cpp
++++ b/src/d3d11/d3d11_context_def.cpp
+@@ -395,8 +395,54 @@ public:
+ 
+   void
+   STDMETHODCALLTYPE
+-  ExecuteCommandList(ID3D11CommandList *pCommandList, BOOL RestoreContextState) override{
+-    UNIMPLEMENTED("ExecuteCommandList on deferred context");
++  ExecuteCommandList(ID3D11CommandList *pCommandList, BOOL RestoreContextState) override {
++    if (unlikely(!pCommandList))
++      return;
++
++    ResetEncodingContextState();
++
++    // The command keeps the nested list, and with it its memory and allocations, alive
++    Com<MTLD3D11CommandList, false> nested = static_cast<MTLD3D11CommandList *>(pCommandList);
++    auto &outer = ctx_state.current_cmdlist;
++
++    promote_flush = promote_flush || nested->promote_flush;
++
++    uint32_t first_query_id = outer->visibility_query_count;
++    outer->visibility_query_count += nested->visibility_query_count;
++    for (const auto &[query, index] : nested->issued_visibility_query)
++      outer->issued_visibility_query.push_back({query, first_query_id + index});
++    for (const auto &query : nested->issued_event_query)
++      outer->issued_event_query.push_back(query);
++    for (const auto &query : nested->issued_timestamp_query)
++      outer->issued_timestamp_query.push_back(query);
++    for (const auto &staging : nested->read_staging_resources)
++      outer->read_staging_resources.push_back(staging);
++    for (const auto &staging : nested->written_staging_resources)
++      outer->written_staging_resources.push_back(staging);
++
++    // The immediate context applies these in order, so the last one to rename a resource wins.
++    // A NO_OVERWRITE map after this needs a new DISCARD map if the nested list renamed the resource.
++    for (auto used_dynamic : nested->used_dynamic_buffers) {
++      used_dynamic.borrowed = true;
++      ctx_state.current_dynamic_buffer_allocations.erase(used_dynamic.buffer.ptr());
++      outer->used_dynamic_buffers.push_back(std::move(used_dynamic));
++    }
++    for (auto used_dynamic : nested->used_dynamic_lineartextures) {
++      used_dynamic.borrowed = true;
++      ctx_state.current_dynamic_texture_allocations.erase(used_dynamic.texture.ptr());
++      outer->used_dynamic_lineartextures.push_back(std::move(used_dynamic));
++    }
++
++    EmitOP([nested = std::move(nested), first_query_id](ArgumentEncodingContext &enc) {
++      enc.pushNestedVisibilityQueries(first_query_id);
++      nested->Execute(enc);
++      enc.popDeferredVisibilityQueries();
++    });
++
++    if (RestoreContextState)
++      RestoreEncodingContextState();
++    else
++      ResetD3D11ContextState();
+   }
+ 
+   HRESULT 
+diff --git a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
+index 0033218..9eba0d2 100644
+--- a/src/d3d11/d3d11_context_impl.cpp
++++ b/src/d3d11/d3d11_context_impl.cpp
+@@ -5448,12 +5448,15 @@ struct used_dynamic_buffer {
+   Rc<BufferAllocation> allocation;
+   uint32_t suballocation;
+   bool latest;
++  // owned by a nested command list, which recycles it
++  bool borrowed = false;
+ };
+ 
+ struct used_dynamic_lineartexture {
+   Rc<DynamicLinearTexture> texture;
+   Rc<TextureAllocation> allocation;
+   bool latest;
++  bool borrowed = false;
+ };
+ 
+ class MTLD3D11CommandList : public ManagedDeviceChild<ID3D11CommandList> {
+@@ -5482,12 +5485,14 @@ public:
+ 
+     while (!used_dynamic_buffers.empty()) {
+       auto &buffer = used_dynamic_buffers.back();
+-      buffer.buffer->recycle(current_seq_id, std::move(buffer.allocation));
++      if (!buffer.borrowed)
++        buffer.buffer->recycle(current_seq_id, std::move(buffer.allocation));
+       used_dynamic_buffers.pop_back();
+     }
+     while (!used_dynamic_lineartextures.empty()) {
+       auto &texture = used_dynamic_lineartextures.back();
+-      texture.texture->recycle(current_seq_id, std::move(texture.allocation));
++      if (!texture.borrowed)
++        texture.texture->recycle(current_seq_id, std::move(texture.allocation));
+       used_dynamic_lineartextures.pop_back();
+     }
+     read_staging_resources.clear();
+diff --git a/src/dxmt/dxmt_context.hpp b/src/dxmt/dxmt_context.hpp
+index eabe872..78a284e 100644
+--- a/src/dxmt/dxmt_context.hpp
++++ b/src/dxmt/dxmt_context.hpp
+@@ -787,6 +787,11 @@ public:
+   pushDeferredVisibilityQueries(Rc<VisibilityResultQuery> *list) {
+     deferred_visibility_query_stack_.push_back(list);
+   }
++  // A nested command list numbers its queries from its place inside the enclosing one
++  void
++  pushNestedVisibilityQueries(uint32_t first_query_id) {
++    deferred_visibility_query_stack_.push_back(deferred_visibility_query_stack_.back() + first_query_id);
++  }
+   void
+   popDeferredVisibilityQueries() {
+     assert(!deferred_visibility_query_stack_.empty());
