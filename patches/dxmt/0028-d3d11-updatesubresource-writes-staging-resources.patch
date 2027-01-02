@@ -1,0 +1,95 @@
+d3d11: implement UpdateSubresource for staging resources
+
+D3D11 allows UpdateSubresource on a STAGING buffer or texture. DXMT ended the
+program instead (UNIMPLEMENTED "update buffer: staging" and "update texture:
+staging").
+
+The data is copied to a temporary buffer and blitted into the staging
+resource row by row, so it stays ordered with earlier GPU copies into it and
+a later Map waits for it. A buffer box that runs past the end is dropped.
+Other destinations take the same path as before. No switch turns this off.
+
+tests/runtime/d3d11-update-staging.c writes the whole resource and then a box
+of it and compares every byte: a buffer, a mip of a 2D array slice, a 3D
+texture and BC1, on the immediate and on a deferred context. It failed in
+every mode before and passes after, on ARM64 and x64. No game was run for
+this change.
+
+diff --git a/src/d3d11/d3d11_context_impl.cpp b/src/d3d11/d3d11_context_impl.cpp
+index d2ef5d4..0033218 100644
+--- a/src/d3d11/d3d11_context_impl.cpp
++++ b/src/d3d11/d3d11_context_impl.cpp
+@@ -1235,11 +1235,9 @@ public:
+         }
+       }
+       if (auto staging = GetStagingResource(pDstResource, DstSubresource); unlikely(staging)) {
+-        // Per MSDN: The CPU copies data from memory to a subresource created in non-mappable memory.
+-        // Also MSDN: A resource cannot be used as a destination if: the resource is created with immutable or
+-        // dynamic usage.
+-        // So it's legal?
+-        UNIMPLEMENTED("update buffer: staging");
++        if (uint64_t(copy_offset) + copy_len > staging->length)
++          return;
++        UpdateStaging(std::move(staging), pSrcData, copy_offset, copy_len, 1, 1, 0, 0);
+       } else if (auto bindable = GetResourceCommon(pDstResource)) {
+         auto [staging_buffer, offset] = AllocateStagingBuffer(copy_len, 16);
+         staging_buffer.updateContents(offset, pSrcData, copy_len);
+@@ -4201,6 +4199,41 @@ public:
+     }
+   }
+ 
++  // The write goes through the GPU timeline so it stays ordered with earlier copies into the resource
++  void
++  UpdateStaging(
++      Rc<StagingResource> &&staging, const void *pSrcData, uint64_t dst_offset, uint32_t row_bytes, uint32_t rows,
++      uint32_t slices, UINT SrcRowPitch, UINT SrcDepthPitch
++  ) {
++    uint64_t slice_bytes = uint64_t(row_bytes) * rows;
++    auto [staging_buffer, offset] = AllocateStagingBuffer(slice_bytes * slices, 16);
++    for (unsigned slice = 0; slice < slices; slice++) {
++      for (unsigned row = 0; row < rows; row++) {
++        const char *src = (const char *)pSrcData + uint64_t(slice) * SrcDepthPitch + uint64_t(row) * SrcRowPitch;
++        staging_buffer.updateContents(offset + slice * slice_bytes + uint64_t(row) * row_bytes, src, row_bytes);
++      }
++    }
++    SwitchToBlitEncoder(CommandBufferState::UpdateBlitEncoderActive);
++    UseCopyDestination(staging);
++    EmitOP([staging_buffer, offset, dst_ = std::move(staging), dst_offset, row_bytes, rows, slices,
++            slice_bytes](ArgumentEncodingContext &enc) {
++      auto [dst, dst_sub_offset] = enc.access(dst_->buffer(), 0, dst_->length, ResourceAccess::Write);
++      for (unsigned slice = 0; slice < slices; slice++) {
++        for (unsigned row = 0; row < rows; row++) {
++          auto &cmdcp = enc.encodeBlitCommand<wmtcmd_blit_copy_from_buffer_to_buffer>();
++          cmdcp.type = WMTBlitCommandCopyFromBufferToBuffer;
++          cmdcp.copy_length = row_bytes;
++          cmdcp.src = staging_buffer;
++          cmdcp.src_offset = offset + slice * slice_bytes + uint64_t(row) * row_bytes;
++          cmdcp.dst = dst->buffer();
++          cmdcp.dst_offset = dst_sub_offset + dst_offset + uint64_t(slice) * dst_->bytesPerImage +
++                             uint64_t(row) * dst_->bytesPerRow;
++        }
++      }
++    });
++    promote_flush = true;
++  }
++
+   void
+   UpdateTexture(
+       TextureUpdateCommand &&cmd, const void *pSrcData, UINT SrcRowPitch, UINT SrcDepthPitch, UINT CopyFlags
+@@ -4245,8 +4278,14 @@ public:
+         cmd_cptex.origin = cmd.DstOrigin;
+       });
+     } else if (auto staging_dst = GetStagingResource(cmd.pDst, cmd.DstSubresource)) {
+-      // staging: ...
+-      UNIMPLEMENTED("update texture: staging");
++      uint32_t block = (cmd.DstFormat.Flag & MTL_DXGI_FORMAT_BC) ? 4 : 1;
++      uint64_t dst_offset = uint64_t(cmd.DstOrigin.z) * staging_dst->bytesPerImage +
++                            uint64_t(cmd.DstOrigin.y / block) * staging_dst->bytesPerRow +
++                            uint64_t(cmd.DstOrigin.x / block) * cmd.DstFormat.BytesPerTexel;
++      UpdateStaging(
++          std::move(staging_dst), pSrcData, dst_offset, cmd.EffectiveBytesPerRow, cmd.EffectiveRows, cmd.DstSize.depth,
++          SrcRowPitch, SrcDepthPitch
++      );
+     } else {
+       UNREACHABLE
+     }

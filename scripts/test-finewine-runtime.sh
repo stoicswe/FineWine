@@ -1256,6 +1256,22 @@ assert st["local_mib"] == st["nonlocal_mib"], st
     fail "could not build tests/runtime/d3d11-vram-budget.c"; tail -n 3 "$WORK/d3dvram-build.log"
   fi
 fi
+# UpdateSubresource may write a STAGING resource (patches/dxmt/0028).
+if [ -d "$RT/lib/dxmt" ]; then
+  bad=""
+  for a in aarch64 x86_64; do
+    exe="$WORK/d3dstaging-$a.exe"
+    if ! "$REPO/build/llvm-mingw/bin/$a-w64-mingw32-clang" -O1 -o "$exe" "$REPO/tests/runtime/d3d11-update-staging.c" \
+        -ld3d11 -ldxguid -luuid >"$WORK/d3dstaging-build.log" 2>&1; then bad="$bad $a did not build;"; continue; fi
+    for args in "buffer" "texture" "buffer deferred" "texture deferred"; do
+      # shellcheck disable=SC2086
+      out="$(WINEDLLPATH="$RT/lib/dxmt" perl -e 'alarm 120; exec @ARGV' "$RT/bin/wine" "$exe" $args </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+      case "$out" in "d3d11-update-staging: ok"*) ;; *) bad="$bad $a $args: ${out:-no output};" ;; esac
+    done
+  done
+  if [ -z "$bad" ]; then pass "DXMT writes staging resources with UpdateSubresource: ARM64 and x64"
+  else fail "DXMT UpdateSubresource on staging:$bad"; fi
+fi
 # The menu bar. Opening a menu once left the program stuck in the menu's event loop for good,
 # so: open the application menu, close it, and see that the program still answers; then use
 # its window commands. Done through the accessibility interface, so it needs that permission.
