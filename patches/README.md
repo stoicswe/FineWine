@@ -51,7 +51,7 @@ directory. Details and authorship: [Licence and provenance](#licence-and-provena
 | `ARM` | 17 (`stage1-macos` 7, `stage2-dwproton/ace-core` 6, `misc` 4) + `winemac-shim/fwalpha.m` | Wine 11.21 | `scripts/build-wine-arm.sh apply` | Patcher, ARM; also the base of FineWine's runtime |
 | `runtime` | 182 | Wine 12.0-rc1, after `ARM` | `scripts/build-finewine-runtime.sh apply` | FineWine |
 | `fex` | 23 | FEX-2612 | `scripts/build-fex.sh` | FineWine |
-| `dxmt` | 25 + meson cross file | DXMT (`DXMT_COMMIT`) | `scripts/build-dxmt.sh` | FineWine |
+| `dxmt` | 26 + meson cross file | DXMT (`DXMT_COMMIT`) | `scripts/build-dxmt.sh` | FineWine |
 | `dxvk` | 3 | DXVK 1.10.3 from CrossOver's source archive | `scripts/build-dxvk.sh` | FineWine |
 | `gldirect` | 1 | GLDirect (`GLDIRECT_COMMIT`) | `scripts/build-gldirect.sh` | FineWine |
 | `mtld3d` | 3 | mtld3d v0.18.0 | `scripts/build-mtld3d.sh build` | FineWine |
@@ -1846,6 +1846,9 @@ order (two patches share the number `0009`). The DLLs are built for ARM64EC with
   bindings before releasing the mapped bytes. A hit still owns a copy of the result after the
   reader unlocks. No cache format or locking change. Test: `tests/dxmt/run-shader-cache.sh`
   with a patched DXMT tree; append `--bench` to time warm hits without instrumentation.
+- `0028-d3d11-updatesubresource-writes-staging-resources.patch`: `UpdateSubresource` on a
+  STAGING buffer or texture, which D3D11 allows, ended the program. The data is now blitted
+  into the resource. Test: `tests/runtime/d3d11-update-staging.c`.
 - `build-arm64ec-finewine.txt` is the meson cross file `scripts/build-dxmt.sh` builds DXMT with.
   It is DXMT's own ARM64EC cross file plus one linker flag (see the comment in the file).
 
