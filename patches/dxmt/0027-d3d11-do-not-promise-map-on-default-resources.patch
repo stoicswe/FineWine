@@ -1,0 +1,68 @@
+d3d11: do not offer MapOnDefault resources, which are not implemented
+
+DXMT reported MapOnDefaultBuffers and MapOnDefaultTextures. A program that
+took it at its word got E_INVALIDARG from Map on a DEFAULT buffer, and one
+that mapped a DEFAULT texture with no output pointer, as the D3D11.3 path
+does, was ended (UNIMPLEMENTED "map-on-default: map").
+
+Both are now reported FALSE, so a program uses its staging path, and a Map
+with no output pointer returns E_INVALIDARG. WriteToSubresource and
+ReadFromSubresource stay unimplemented: they belong to the path no longer
+offered. No switch turns this off.
+
+tests/runtime/d3d11-map-default.c failed on both cases before and passes
+after, on ARM64 and x64. No game was run for this change.
+
+diff --git a/src/d3d11/d3d11_context_def.cpp b/src/d3d11/d3d11_context_def.cpp
+index a49dd16..9fe262f 100644
+--- a/src/d3d11/d3d11_context_def.cpp
++++ b/src/d3d11/d3d11_context_def.cpp
+@@ -264,9 +264,8 @@ public:
+       }
+       return S_OK;
+     }
+-    if (pMappedResource == nullptr) {
+-      UNIMPLEMENTED("map-on-default: map");
+-    }
++    if (pMappedResource == nullptr)
++      return E_INVALIDARG;
+     return E_FAIL;
+   }
+ 
+diff --git a/src/d3d11/d3d11_context_imm.cpp b/src/d3d11/d3d11_context_imm.cpp
+index 90e0703..8f64e27 100644
+--- a/src/d3d11/d3d11_context_imm.cpp
++++ b/src/d3d11/d3d11_context_imm.cpp
+@@ -293,9 +293,7 @@ public:
+         coherent_seq_id = cmd_queue.CoherentSeqId();
+       };
+     };
+-    if (pMappedResource == nullptr) {
+-      UNIMPLEMENTED("map-on-default: map");
+-    }
++    // A DEFAULT resource cannot be mapped, MapOnDefault* is reported as unsupported
+     return E_INVALIDARG;
+   }
+ 
+diff --git a/src/d3d11/d3d11_inspection.cpp b/src/d3d11/d3d11_inspection.cpp
+index e7d8dd1..1d85f94 100644
+--- a/src/d3d11/d3d11_inspection.cpp
++++ b/src/d3d11/d3d11_inspection.cpp
+@@ -79,7 +79,7 @@ MTLD3D11Inspection::MTLD3D11Inspection(WMT::Device pDevice)
+   m_d3d9Shadow.SupportsDepthAsTextureWithLessEqualComparisonFilter = TRUE;
+ 
+   m_d3d11Options1.ClearViewAlsoSupportsDepthOnlyFormats = TRUE;
+-  m_d3d11Options1.MapOnDefaultBuffers = TRUE;
++  m_d3d11Options1.MapOnDefaultBuffers = FALSE;
+   /**
+   TODO: supported by Apple10 family
+   */
+@@ -91,7 +91,7 @@ MTLD3D11Inspection::MTLD3D11Inspection(WMT::Device pDevice)
+       D3D11_CONSERVATIVE_RASTERIZATION_NOT_SUPPORTED;
+   m_d3d11Options2.PSSpecifiedStencilRefSupported = TRUE;
+   m_d3d11Options2.ROVsSupported = TRUE;
+-  m_d3d11Options2.MapOnDefaultTextures = TRUE;
++  m_d3d11Options2.MapOnDefaultTextures = FALSE;
+   m_d3d11Options2.StandardSwizzle = TRUE;
+   m_d3d11Options2.TypedUAVLoadAdditionalFormats = TRUE;
+   /**

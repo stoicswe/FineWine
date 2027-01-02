@@ -1201,6 +1201,22 @@ if [ "$("$WORK/axmenu" trusted 2>/dev/null)" = yes ] \
 else
   echo "  - wheel check skipped: needs the Accessibility permission for the terminal (and swiftc)"
 fi
+# Mapping DEFAULT resources is offered only when it works (patches/dxmt/0027).
+if [ -d "$RT/lib/dxmt" ]; then
+  bad=""
+  for a in aarch64 x86_64; do
+    exe="$WORK/d3dmap-$a.exe"
+    if ! "$REPO/build/llvm-mingw/bin/$a-w64-mingw32-clang" -O1 -o "$exe" "$REPO/tests/runtime/d3d11-map-default.c" \
+        -ld3d11 -ldxguid -luuid >"$WORK/d3dmap-build.log" 2>&1; then bad="$bad $a did not build;"; continue; fi
+    for args in "buffer" "texture"; do
+      # shellcheck disable=SC2086
+      out="$(WINEDLLPATH="$RT/lib/dxmt" perl -e 'alarm 120; exec @ARGV' "$RT/bin/wine" "$exe" $args </dev/null 2>/dev/null | tr -d '\r' | tail -n 1)"
+      case "$out" in "d3d11-map-default: ok"*) ;; *) bad="$bad $a $args: ${out:-no output};" ;; esac
+    done
+  done
+  if [ -z "$bad" ]; then pass "DXMT offers to map DEFAULT buffers and textures only if it can: ARM64 and x64"
+  else fail "DXMT MapOnDefault:$bad"; fi
+fi
 # Direct3D 11 into a window, through a swap chain, on DXMT: what every Direct3D 11 game does.
 # (The other Direct3D 11 checks render off screen.) A small window appears for a moment.
 MINGWX="$REPO/build/llvm-mingw/bin/x86_64-w64-mingw32-clang"
